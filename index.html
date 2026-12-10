@@ -2261,21 +2261,6 @@ function parseDocxHtmlTable(html, tipo) {
     return grid;
   }
 
-  // Cabeceras del acta según el texto del documento (al pasar el PDF de Séneca a Word, la fila de
-  // cabecera a veces queda fuera de la tabla de notas). Las áreas pendientes de otros cursos
-  // (CMN5º, LCL4º…) se ignoran: solo cuentan las áreas del propio curso.
-  const esPend = t => /[º°ª]$/.test(t);
-  const normCab = t => t.replace(/\s+/g,'').replace(/°/g,'º').toUpperCase();
-  let cabTexto = null;
-  {
-    const txt = html.replace(/<img[^>]*>/gi,' ').replace(/<[^>]+>/g,' ').replace(/&nbsp;/g,' ').replace(/&[a-z]+;/gi,'').replace(/\s+/g,' ');
-    const m = txt.match(/RELACI[ÓO]N ALFAB[ÉE]TICA DEL ALUMNADO\s+((?:[A-Z][A-Z0-9]{1,5}\s?\d?\s?[º°]?\s+){2,30})/i);
-    if (m) {
-      const toks = m[1].trim().split(/\s+/).reduce((a,t)=>{ if (/^\d\s*[º°]?$|^[º°]$/.test(t) && a.length) a[a.length-1] += t; else a.push(t); return a; }, []).map(normCab);
-      if (toks.filter(t=>knownMats.includes(t)).length >= 2) cabTexto = toks;
-    }
-  }
-
   for (const tbl of tables) {
     const grid = buildGrid(tbl);
     if (grid.length < 3) continue;
@@ -2286,20 +2271,8 @@ function parseDocxHtmlTable(html, tipo) {
     for (let ri = 0; ri < Math.min(4, grid.length); ri++) {
       const row = grid[ri] || [];
       const map = {};
-      row.forEach((text, ci) => { const t = normCab(text||''); if (knownMats.includes(t)) map[ci] = t; });
+      row.forEach((text, ci) => { if (knownMats.includes(text)) map[ci] = text; });
       if (Object.keys(map).length >= 2) { headerRow = ri; headerColMap = map; break; }
-    }
-    if (headerRow === -1 && cabTexto) {
-      // Sin cabecera en la tabla: se colocan las áreas por posición, contando desde la derecha
-      const datos = grid.filter(r => r && /^\d{1,2}$/.test((r[0]||'').trim()) && r.some(t => t && gradePattern.test(t.replace(/[*†‡]/g,''))));
-      if (datos.length) {
-        const ancho = Math.max(...datos.map(r => r.length));
-        const ini = ancho - cabTexto.length;
-        if (ini >= 1) {
-          cabTexto.forEach((m, k) => { if (knownMats.includes(m) && !esPend(m)) headerColMap[ini + k] = m; });
-          headerRow = grid.indexOf(datos[0]) - 1;
-        }
-      }
     }
     if (headerRow === -1) continue;
 
@@ -2307,7 +2280,7 @@ function parseDocxHtmlTable(html, tipo) {
     const rows = [];
     for (let ri = headerRow + 1; ri < grid.length; ri++) {
       const row = grid[ri] || [];
-      const hasGrade = row.some(t => t && gradePattern.test(t.replace(/[*†‡]/g,'')));
+      const hasGrade = row.some(t => t && gradePattern.test(t));
       if (!hasGrade) continue;
 
       const notas = {};
@@ -6032,13 +6005,13 @@ function entrar(ficha) {
 // Aviso de novedades: sale una sola vez por dispositivo
 function avisoNovedad() {
   if (window._demo) return;
-  const ID = 'gestorevalu-nov-2026-12-10b';
+  const ID = 'gestorevalu-nov-2026-12-10';
   try { if (localStorage.getItem('gestorevalu-novedades') === ID) return; localStorage.setItem('gestorevalu-novedades', ID); } catch (e) { return; }
   const d = document.createElement('div');
   d.style.cssText = 'position:fixed;inset:0;background:rgba(0,0,0,.35);z-index:99999;display:flex;align-items:center;justify-content:center;padding:16px';
   d.innerHTML = '<div style="background:#fff;border-radius:14px;max-width:380px;padding:20px;box-shadow:0 10px 30px rgba(0,0,0,.2);font-family:inherit">' +
     '<div style="font-weight:800;font-size:1.05rem;margin-bottom:8px">✨ Novedad</div>' +
-    '<div style="line-height:1.5;font-size:.92rem">📄 Al subir las actillas de Séneca en Word, la app lee mejor las notas y <b>no cuenta las áreas pendientes de otros cursos</b> (CMN5º, LCL4º…).</div>' +
+    '<div style="line-height:1.5;font-size:.92rem">📄 Las actillas de notas de Séneca se suben ahora en <b>Word (.docx)</b>; ya no se admite PDF.</div>' +
     '<button style="margin-top:14px;background:#1565C0;color:#fff;border:0;border-radius:8px;padding:9px 16px;font-weight:700;cursor:pointer">Entendido</button></div>';
   d.querySelector('button').onclick = () => d.remove();
   document.body.appendChild(d);
