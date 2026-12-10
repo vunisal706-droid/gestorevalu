@@ -2084,8 +2084,24 @@ function handleFileSelect(file) {
   // Auto-detect course type from filename
   const name = file.name.toLowerCase();
   autoDetectCourse(name);
+  // Las actillas de Séneca traen el grupo dentro («GRUPO: 6 EP»): se usa para elegir el curso
+  if (/\.docx$/i.test(file.name) && window.mammoth) detectarCursoEnActa(file);
 
   goImportStep(2);
+}
+
+async function detectarCursoEnActa(file) {
+  try {
+    const t = (await mammoth.extractRawText({ arrayBuffer: await file.arrayBuffer() })).value.replace(/\s+/g, ' ');
+    let curso = null, tipo = null, m;
+    if ((m = t.match(/GRUPO:\s*([1-6])\s*(?:º\s*)?(?:EP|PRIM)/i)) || (m = t.match(/\bx\s*([1-6])\s*º\s*CURSO/i))) { curso = m[1] + 'ep'; tipo = 'primaria'; }
+    else if ((m = t.match(/GRUPO:\s*(?:INF\w*\s*)?([3-5])\s*(?:AÑOS|ANOS|A\b)/i))) { curso = m[1] + 'a'; tipo = 'infantil'; }
+    if (!curso || state.imp.file !== file) return;
+    document.getElementById('imp-tipo').value = tipo;
+    updateMaterias();
+    document.getElementById('imp-curso').value = curso;
+    toast('📄 Curso detectado en el acta: ' + (CURSOS_CONFIG[curso] ? CURSOS_CONFIG[curso].label : curso));
+  } catch (e) { }
 }
 
 function autoDetectCourse(name) {
@@ -6005,13 +6021,13 @@ function entrar(ficha) {
 // Aviso de novedades: sale una sola vez por dispositivo
 function avisoNovedad() {
   if (window._demo) return;
-  const ID = 'gestorevalu-nov-2026-12-10';
+  const ID = 'gestorevalu-nov-2026-12-10c';
   try { if (localStorage.getItem('gestorevalu-novedades') === ID) return; localStorage.setItem('gestorevalu-novedades', ID); } catch (e) { return; }
   const d = document.createElement('div');
   d.style.cssText = 'position:fixed;inset:0;background:rgba(0,0,0,.35);z-index:99999;display:flex;align-items:center;justify-content:center;padding:16px';
   d.innerHTML = '<div style="background:#fff;border-radius:14px;max-width:380px;padding:20px;box-shadow:0 10px 30px rgba(0,0,0,.2);font-family:inherit">' +
     '<div style="font-weight:800;font-size:1.05rem;margin-bottom:8px">✨ Novedad</div>' +
-    '<div style="line-height:1.5;font-size:.92rem">📄 Las actillas de notas de Séneca se suben ahora en <b>Word (.docx)</b>; ya no se admite PDF.</div>' +
+    '<div style="line-height:1.5;font-size:.92rem">📄 Al subir la actilla de Séneca en Word, la app <b>detecta sola el curso</b> (lo lee del «GRUPO» del acta).</div>' +
     '<button style="margin-top:14px;background:#1565C0;color:#fff;border:0;border-radius:8px;padding:9px 16px;font-weight:700;cursor:pointer">Entendido</button></div>';
   d.querySelector('button').onclick = () => d.remove();
   document.body.appendChild(d);
