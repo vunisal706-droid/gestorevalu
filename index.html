@@ -969,7 +969,7 @@ if ('serviceWorker' in navigator) {
 <div id="sec-importar" class="section">
   <div class="banner" style="background:linear-gradient(135deg,#E65100,#FF6F00)">
     <h2>📤 Importar Notas</h2>
-    <p>Sube el acta en .docx, .odt o .pdf — la app extrae las notas automáticamente.</p>
+    <p>Sube las actillas de notas de Séneca en <b>Word (.docx)</b> — la app extrae las notas automáticamente.</p>
   </div>
 
   <!-- Steps -->
@@ -1000,9 +1000,13 @@ if ('serviceWorker' in navigator) {
       ondrop="handleDrop(event)">
       <div class="upload-zone-ico">📁</div>
       <h3>Suelta el archivo aquí o pulsa para seleccionar</h3>
-      <p>Formatos aceptados: .docx · .odt · .pdf · .doc</p>
+      <p>Las actillas de notas de Séneca · Formatos aceptados: <b>Word (.docx)</b> · .odt</p>
     </div>
-    <input type="file" id="fileInput" accept=".docx,.odt,.pdf,.doc" style="display:none"
+    <div id="imp-aviso-demo" style="display:none;margin-top:12px;background:#FFF3E0;border:2px solid #E65100;border-radius:14px;padding:14px 16px;text-align:center;color:#4E2600">
+      <div style="font-size:1.45rem;font-weight:900;color:#BF360C;line-height:1.25">📄 Tiene que ser un archivo WORD (.docx)</div>
+      <p style="margin:8px 0 0;font-size:.95rem;line-height:1.5">Se suben las <b>actillas de notas de Séneca</b>. Séneca las da en PDF: hay que <b>pasarlas de PDF a Word</b> y <b>quitar el nombre del alumnado</b> para proteger su privacidad.</p>
+    </div>
+    <input type="file" id="fileInput" accept=".docx,.odt,.doc" style="display:none"
       onchange="handleFileSelect(this.files[0])">
     <div id="imp-ejemplo" style="display:none;margin-top:12px;text-align:center">
       <button type="button" class="btn btn-primary" onclick="probarActaEjemplo()">🧪 Cargar el acta de ejemplo de 6.º</button>
@@ -2162,7 +2166,8 @@ async function parseFile() {
     } else if (ext === 'odt') {
       rows = await parseOdt(file, tipo);
     } else if (ext === 'pdf') {
-      rows = await parsePdf(file, tipo);
+      toast('⚠️ Sube el acta en Word (.docx). Pasa el PDF a Word antes de subirlo.', true);
+      return;
     } else if (ext === 'doc') {
       toast('⚠️ Formato .doc antiguo. Guarda como .docx primero.', true);
       return;
@@ -6000,13 +6005,13 @@ function entrar(ficha) {
 // Aviso de novedades: sale una sola vez por dispositivo
 function avisoNovedad() {
   if (window._demo) return;
-  const ID = 'gestorevalu-nov-2026-11-23';
+  const ID = 'gestorevalu-nov-2026-12-10';
   try { if (localStorage.getItem('gestorevalu-novedades') === ID) return; localStorage.setItem('gestorevalu-novedades', ID); } catch (e) { return; }
   const d = document.createElement('div');
   d.style.cssText = 'position:fixed;inset:0;background:rgba(0,0,0,.35);z-index:99999;display:flex;align-items:center;justify-content:center;padding:16px';
   d.innerHTML = '<div style="background:#fff;border-radius:14px;max-width:380px;padding:20px;box-shadow:0 10px 30px rgba(0,0,0,.2);font-family:inherit">' +
     '<div style="font-weight:800;font-size:1.05rem;margin-bottom:8px">✨ Novedad</div>' +
-    '<div style="line-height:1.5;font-size:.92rem">🧪 <b>Modo demostración:</b> 6.º empieza vacío para subir en directo un acta de ejemplo (nombres inventados) y ver cómo se cargan sus resultados.</div>' +
+    '<div style="line-height:1.5;font-size:.92rem">📄 Las actillas de notas de Séneca se suben ahora en <b>Word (.docx)</b>; ya no se admite PDF.</div>' +
     '<button style="margin-top:14px;background:#1565C0;color:#fff;border:0;border-radius:8px;padding:9px 16px;font-weight:700;cursor:pointer">Entendido</button></div>';
   d.querySelector('button').onclick = () => d.remove();
   document.body.appendChild(d);
@@ -6259,11 +6264,12 @@ function installPWA() {
   try { const m = document.getElementById('comp-modo'); if (m) m.value = 'cursos'; } catch (e) { }
   entrar({ nombre: 'Demostración, Jefatura', rol: 'super', uid: 'demo' });
   try { document.getElementById('imp-ejemplo').style.display = 'block'; } catch (e) { }
+  try { document.getElementById('imp-aviso-demo').style.display = 'block'; document.getElementById('fileInput').accept = '.docx'; document.querySelector('#dropZone p').innerHTML = 'Solo se admite <b>Word (.docx)</b>'; } catch (e) { }
   window.DEMO.iniciar({
     intro: 'Estás dentro de Gestión de Evaluaciones con las notas inventadas de <b>3.º a 5.º</b> (1.er trimestre de este curso y los tres del curso pasado). <b>6.º está vacío a propósito:</b> ve a <b>Importar Notas</b>, sube el acta de ejemplo y verás cómo se cargan sus resultados al momento. Solo hay números de lista, ningún nombre. Toca lo que quieras: <b>no se guarda nada</b>. Pulsa los <b>?</b> para saber qué hace cada apartado o gráfica.',
     guia: [
       { sel: '#tab-inicio', ir: () => showSection('inicio'), titulo: 'Inicio', texto: 'El resumen del centro: alumnado evaluado, % de aprobados, suspensos y qué cursos necesitan más atención.' },
-      { sel: '#tab-importar', ir: () => showSection('importar'), titulo: 'Importar notas', texto: 'Aquí se suben las actas de Séneca (Word o PDF) de cada curso y trimestre. La app lee las notas sola.', como: 'Exporta el acta de calificaciones desde Séneca, arrástrala aquí, revisa la vista previa y pulsa guardar. Para probarlo, descarga el acta de ejemplo de 6.º (nombres inventados) y súbela: 6.º está vacío y verás cómo aparecen sus resultados. Los nombres no se guardan: solo el número de lista.' },
+      { sel: '#tab-importar', ir: () => showSection('importar'), titulo: 'Importar notas', texto: 'Aquí se suben las actillas de notas de Séneca de cada curso y trimestre. Tienen que ser archivos WORD (.docx). La app lee las notas sola.', como: 'Descarga la actilla de notas de Séneca, pásala de PDF a Word y quita el nombre del alumnado para proteger su privacidad. Después arrástrala aquí, revisa la vista previa y pulsa guardar. Para probarlo, descarga el acta de ejemplo de 6.º (nombres inventados) y súbela: 6.º está vacío y verás cómo aparecen sus resultados. Los nombres no se guardan: solo el número de lista.' },
       { sel: '#tab-cursos', ir: () => showSection('cursos'), titulo: 'Cursos y gráficas', texto: 'Por curso: notas de cada alumno/a, % de aprobados por área y gráficas de la distribución de notas (IN, SU, BI, NT, SB).', como: 'Elige el curso arriba. Las barras de cada área enseñan dónde se concentran los suspensos.' },
       { sel: '#tab-informes', ir: () => showSection('informes'), titulo: 'Informes', texto: 'El informe de evaluación del trimestre para el claustro y la inspección, y el <b>informe ejecutivo en PDF</b> con gráficas y nivel de atención por curso.', como: 'Elige trimestre y curso (o todo el centro) y pulsa generar. Sale listo para imprimir.' },
       { sel: '#tab-comparativa', ir: () => { showSection('comparativa'); const m = document.getElementById('comp-modo'); if (m && m.value !== 'cursos') { m.value = 'cursos'; onCompModoChange(); } }, titulo: 'Comparativa', texto: 'Cómo evoluciona cada grupo: entre trimestres y frente al curso pasado. Sirve para ver si las medidas funcionan.', como: 'Elige qué comparar. En la demo hay datos del curso pasado para comparar el mismo curso y trimestre.' },
