@@ -969,7 +969,7 @@ if ('serviceWorker' in navigator) {
 <div id="sec-importar" class="section">
   <div class="banner" style="background:linear-gradient(135deg,#E65100,#FF6F00)">
     <h2>📤 Importar Notas</h2>
-    <p>Sube las actillas de notas de Séneca en <b>Word (.docx)</b> — la app extrae las notas automáticamente.</p>
+    <p>Sube las actillas de notas de Séneca en <b>PDF</b> (tal cual salen de Séneca) o en Word — la app extrae las notas automáticamente.</p>
   </div>
 
   <!-- Steps -->
@@ -1000,13 +1000,13 @@ if ('serviceWorker' in navigator) {
       ondrop="handleDrop(event)">
       <div class="upload-zone-ico">📁</div>
       <h3>Suelta el archivo aquí o pulsa para seleccionar</h3>
-      <p>Las actillas de notas de Séneca · Formatos aceptados: <b>Word (.docx)</b> · .odt</p>
+      <p>Las actillas de notas de Séneca · Formatos aceptados: <b>PDF</b> · <b>Word (.docx)</b> · .odt</p>
     </div>
     <div id="imp-aviso-demo" style="display:none;margin-top:12px;background:#FFF3E0;border:2px solid #E65100;border-radius:14px;padding:14px 16px;text-align:center;color:#4E2600">
-      <div style="font-size:1.45rem;font-weight:900;color:#BF360C;line-height:1.25">📄 Tiene que ser un archivo WORD (.docx)</div>
-      <p style="margin:8px 0 0;font-size:.95rem;line-height:1.5">Se suben las <b>actillas de notas de Séneca</b>. Séneca las da en PDF: hay que <b>pasarlas de PDF a Word</b> y <b>quitar el nombre del alumnado</b> para proteger su privacidad.</p>
+      <div style="font-size:1.45rem;font-weight:900;color:#BF360C;line-height:1.25">📄 Sube la actilla de notas de Séneca tal cual (PDF)</div>
+      <p style="margin:8px 0 0;font-size:.95rem;line-height:1.5">No hace falta pasarla a Word. La app lee las notas y el curso sola, y <b>no guarda los nombres del alumnado</b>: solo el número de lista.</p>
     </div>
-    <input type="file" id="fileInput" accept=".docx,.odt,.doc" style="display:none"
+    <input type="file" id="fileInput" accept=".pdf,.docx,.odt,.doc" style="display:none"
       onchange="handleFileSelect(this.files[0])">
     <div id="imp-ejemplo" style="display:none;margin-top:12px;text-align:center">
       <button type="button" class="btn btn-primary" onclick="probarActaEjemplo()">🧪 Cargar el acta de ejemplo de 6.º</button>
@@ -2085,17 +2085,24 @@ function handleFileSelect(file) {
   const name = file.name.toLowerCase();
   autoDetectCourse(name);
   // Las actillas de Séneca traen el grupo dentro («GRUPO: 6 EP»): se usa para elegir el curso
-  if (/\.docx$/i.test(file.name) && window.mammoth) detectarCursoEnActa(file);
+  if (/\.(docx|pdf)$/i.test(file.name)) detectarCursoEnActa(file);
 
   goImportStep(2);
 }
 
 async function detectarCursoEnActa(file) {
   try {
-    const t = (await mammoth.extractRawText({ arrayBuffer: await file.arrayBuffer() })).value.replace(/\s+/g, ' ');
+    let t = '';
+    if (/\.pdf$/i.test(file.name)) {
+      await cargarPdfJs();
+      const pdf = await pdfjsLib.getDocument({ data: await file.arrayBuffer() }).promise;
+      for (let p = 1; p <= pdf.numPages; p++) t += (await (await pdf.getPage(p)).getTextContent()).items.map(i => i.str).join(' ') + ' ';
+    } else if (window.mammoth) t = (await mammoth.extractRawText({ arrayBuffer: await file.arrayBuffer() })).value;
+    t = t.replace(/\s+/g, ' ');
     let curso = null, tipo = null, m;
     if ((m = t.match(/GRUPO:\s*([1-6])\s*(?:º\s*)?(?:EP|PRIM)/i)) || (m = t.match(/\bx\s*([1-6])\s*º\s*CURSO/i))) { curso = m[1] + 'ep'; tipo = 'primaria'; }
-    else if ((m = t.match(/GRUPO:\s*(?:INF\w*\s*)?([3-5])\s*(?:AÑOS|ANOS|A\b)/i))) { curso = m[1] + 'a'; tipo = 'infantil'; }
+    else if (/Unidad:\s*TEA\b|Autistas/i.test(t)) { curso = 'tea'; tipo = 'tea'; }
+    else if ((m = t.match(/\b([3-5])\s*(?:AÑOS|ANOS)\b/i) || t.match(/\b(Tres|Cuatro|Cinco)\s+A[ñn]os\b/i))) { curso = ({tres:3,cuatro:4,cinco:5}[m[1].toLowerCase()] || m[1]) + 'a'; tipo = 'infantil'; }
     if (!curso || state.imp.file !== file) return;
     document.getElementById('imp-tipo').value = tipo;
     updateMaterias();
@@ -2182,8 +2189,7 @@ async function parseFile() {
     } else if (ext === 'odt') {
       rows = await parseOdt(file, tipo);
     } else if (ext === 'pdf') {
-      toast('⚠️ Sube el acta en Word (.docx). Pasa el PDF a Word antes de subirlo.', true);
-      return;
+      rows = await parsePdf(file, tipo);
     } else if (ext === 'doc') {
       toast('⚠️ Formato .doc antiguo. Guarda como .docx primero.', true);
       return;
@@ -2412,26 +2418,58 @@ function parseOdtXmlTable(xml, tipo) {
 }
 
 // ── Parse PDF using pdf.js ────────────────────────────────────
-async function parsePdf(file, tipo) {
+async function cargarPdfJs() {
   if (!window.pdfjsLib) {
     await loadScript('https://cdnjs.cloudflare.com/ajax/libs/pdf.js/3.11.174/pdf.min.js');
     window.pdfjsLib.GlobalWorkerOptions.workerSrc =
       'https://cdnjs.cloudflare.com/ajax/libs/pdf.js/3.11.174/pdf.worker.min.js';
   }
-  const arrayBuffer = await file.arrayBuffer();
-  const pdf = await pdfjsLib.getDocument({ data: arrayBuffer }).promise;
-  let text = '';
-  for (let i = 1; i <= pdf.numPages; i++) {
-    const page = await pdf.getPage(i);
-    const content = await page.getTextContent();
-    text += content.items.map(item => item.str).join(' ') + '\n';
+}
+
+// ── Parse PDF de Séneca por posición: cada nota va a la columna cuya cabecera tiene encima ──
+// Así las casillas vacías no descuadran nada. Las áreas pendientes de otros cursos (CMN5º…) se descartan.
+async function parsePdf(file, tipo) {
+  await cargarPdfJs();
+  const pdf = await pdfjsLib.getDocument({ data: await file.arrayBuffer() }).promise;
+  const KNOWN = ['ING','REL','REV','ATEDU','CA','DEE','CRR','CMN','LCL','MAT','EFI','EAR','FR2','ALCT','VCE','ACCCI','ACL','ACPMF'];
+  const GR = /^(SB|NT|BI|SU|IN|EXC|BUE|ADE|NAD)\*?$/i;
+  const esArea = t => { t = t.replace(/\s+/g,'').toUpperCase(); return KNOWN.includes(t) || (/º$/.test(t) && KNOWN.includes(t.replace(/\d?º$/,''))) || /^FR2\dº$/.test(t); };
+  const alumnos = []; let cols = null;
+  for (let p = 1; p <= pdf.numPages; p++) {
+    const tc = await (await pdf.getPage(p)).getTextContent();
+    const it = tc.items.filter(i => i.str && i.str.trim()).map(i => ({ s: i.str.trim(), x: i.transform[4], y: i.transform[5], w: i.width }));
+    const lineas = [];
+    it.slice().sort((a, b) => b.y - a.y || a.x - b.x).forEach(i => { const l = lineas.find(L => Math.abs(L.y - i.y) < 3); if (l) l.it.push(i); else lineas.push({ y: i.y, it: [i] }); });
+    lineas.sort((a, b) => b.y - a.y); lineas.forEach(L => L.it.sort((a, b) => a.x - b.x));
+    let empezado = false;
+    for (const L of lineas) {
+      const h = [];
+      L.it.forEach(i => { const l = h[h.length - 1]; if (l && i.x - (l.x + l.w) < 2 && /^\d?\s*º$/.test(i.s)) { l.s += i.s; l.w = i.x + i.w - l.x; } else h.push({ ...i }); });
+      if (!empezado && h.filter(i => esArea(i.s)).length >= 2 && !L.it.some(i => GR.test(i.s))) {
+        cols = h.filter(i => esArea(i.s)).map(i => ({ m: i.s.replace(/\s+/g,'').toUpperCase(), c: i.x + i.w / 2 }));
+        continue;
+      }
+      if (!cols) continue;
+      const x0 = Math.min(...cols.map(c => c.c)) - 25;
+      const notasL = L.it.filter(i => GR.test(i.s) && i.x + i.w / 2 > x0);
+      if (!notasL.length) continue;
+      empezado = true;
+      const num = L.it.find(i => /^\d{1,2}$/.test(i.s) && i.x < x0);
+      const a = {};
+      for (const g of notasL) {
+        const cx = g.x + g.w / 2; let best = null, d = 1e9;
+        cols.forEach(c => { const dd = Math.abs(c.c - cx); if (dd < d) { d = dd; best = c; } });
+        if (best && d < 20 && KNOWN.includes(best.m)) a[best.m] = g.s.replace('*','').toUpperCase();
+      }
+      const id = num ? num.s : String(alumnos.length + 1);
+      const prev = alumnos.find(x => x.id === id);
+      if (prev) Object.assign(prev.notas, a); else alumnos.push({ id, notas: a });
+    }
   }
-
-  const prev = document.getElementById('imp-preview-raw');
-  prev.style.display='block';
-  prev.textContent = text.slice(0,500) + (text.length>500?'...':'');
-
-  return parsePdfTextTEA(text, tipo);
+  const prevEl = document.getElementById('imp-preview-raw');
+  prevEl.style.display = 'block';
+  prevEl.textContent = `PDF: ${alumnos.length} alumnos/as detectados`;
+  return alumnos.map((x, k) => ({ id: k + 1, notas: x.notas, _structured: true }));
 }
 
 function loadScript(src) {
@@ -6021,13 +6059,13 @@ function entrar(ficha) {
 // Aviso de novedades: sale una sola vez por dispositivo
 function avisoNovedad() {
   if (window._demo) return;
-  const ID = 'gestorevalu-nov-2026-12-10c';
+  const ID = 'gestorevalu-nov-2026-12-10d';
   try { if (localStorage.getItem('gestorevalu-novedades') === ID) return; localStorage.setItem('gestorevalu-novedades', ID); } catch (e) { return; }
   const d = document.createElement('div');
   d.style.cssText = 'position:fixed;inset:0;background:rgba(0,0,0,.35);z-index:99999;display:flex;align-items:center;justify-content:center;padding:16px';
   d.innerHTML = '<div style="background:#fff;border-radius:14px;max-width:380px;padding:20px;box-shadow:0 10px 30px rgba(0,0,0,.2);font-family:inherit">' +
     '<div style="font-weight:800;font-size:1.05rem;margin-bottom:8px">✨ Novedad</div>' +
-    '<div style="line-height:1.5;font-size:.92rem">📄 Al subir la actilla de Séneca en Word, la app <b>detecta sola el curso</b> (lo lee del «GRUPO» del acta).</div>' +
+    '<div style="line-height:1.5;font-size:.92rem">📄 Ya se puede subir la actilla de Séneca <b>en PDF, tal cual</b>: la app lee bien las notas y detecta el curso sola.</div>' +
     '<button style="margin-top:14px;background:#1565C0;color:#fff;border:0;border-radius:8px;padding:9px 16px;font-weight:700;cursor:pointer">Entendido</button></div>';
   d.querySelector('button').onclick = () => d.remove();
   document.body.appendChild(d);
@@ -6280,12 +6318,12 @@ function installPWA() {
   try { const m = document.getElementById('comp-modo'); if (m) m.value = 'cursos'; } catch (e) { }
   entrar({ nombre: 'Demostración, Jefatura', rol: 'super', uid: 'demo' });
   try { document.getElementById('imp-ejemplo').style.display = 'block'; } catch (e) { }
-  try { document.getElementById('imp-aviso-demo').style.display = 'block'; document.getElementById('fileInput').accept = '.docx'; document.querySelector('#dropZone p').innerHTML = 'Solo se admite <b>Word (.docx)</b>'; } catch (e) { }
+  try { document.getElementById('imp-aviso-demo').style.display = 'block'; document.querySelector('#dropZone p').innerHTML = 'Formatos aceptados: <b>PDF</b> · <b>Word (.docx)</b>'; } catch (e) { }
   window.DEMO.iniciar({
     intro: 'Estás dentro de Gestión de Evaluaciones con las notas inventadas de <b>3.º a 5.º</b> (1.er trimestre de este curso y los tres del curso pasado). <b>6.º está vacío a propósito:</b> ve a <b>Importar Notas</b>, sube el acta de ejemplo y verás cómo se cargan sus resultados al momento. Solo hay números de lista, ningún nombre. Toca lo que quieras: <b>no se guarda nada</b>. Pulsa los <b>?</b> para saber qué hace cada apartado o gráfica.',
     guia: [
       { sel: '#tab-inicio', ir: () => showSection('inicio'), titulo: 'Inicio', texto: 'El resumen del centro: alumnado evaluado, % de aprobados, suspensos y qué cursos necesitan más atención.' },
-      { sel: '#tab-importar', ir: () => showSection('importar'), titulo: 'Importar notas', texto: 'Aquí se suben las actillas de notas de Séneca de cada curso y trimestre. Tienen que ser archivos WORD (.docx). La app lee las notas sola.', como: 'Descarga la actilla de notas de Séneca, pásala de PDF a Word y quita el nombre del alumnado para proteger su privacidad. Después arrástrala aquí, revisa la vista previa y pulsa guardar. Para probarlo, descarga el acta de ejemplo de 6.º (nombres inventados) y súbela: 6.º está vacío y verás cómo aparecen sus resultados. Los nombres no se guardan: solo el número de lista.' },
+      { sel: '#tab-importar', ir: () => showSection('importar'), titulo: 'Importar notas', texto: 'Aquí se suben las actillas de notas de Séneca de cada curso y trimestre, en PDF tal cual salen de Séneca. La app lee las notas y el curso sola.', como: 'Descarga la actilla de notas de Séneca y arrástrala aquí, revisa la vista previa y pulsa guardar. Para probarlo, descarga el acta de ejemplo de 6.º (nombres inventados) y súbela: 6.º está vacío y verás cómo aparecen sus resultados. Los nombres no se guardan: solo el número de lista.' },
       { sel: '#tab-cursos', ir: () => showSection('cursos'), titulo: 'Cursos y gráficas', texto: 'Por curso: notas de cada alumno/a, % de aprobados por área y gráficas de la distribución de notas (IN, SU, BI, NT, SB).', como: 'Elige el curso arriba. Las barras de cada área enseñan dónde se concentran los suspensos.' },
       { sel: '#tab-informes', ir: () => showSection('informes'), titulo: 'Informes', texto: 'El informe de evaluación del trimestre para el claustro y la inspección, y el <b>informe ejecutivo en PDF</b> con gráficas y nivel de atención por curso.', como: 'Elige trimestre y curso (o todo el centro) y pulsa generar. Sale listo para imprimir.' },
       { sel: '#tab-comparativa', ir: () => { showSection('comparativa'); const m = document.getElementById('comp-modo'); if (m && m.value !== 'cursos') { m.value = 'cursos'; onCompModoChange(); } }, titulo: 'Comparativa', texto: 'Cómo evoluciona cada grupo: entre trimestres y frente al curso pasado. Sirve para ver si las medidas funcionan.', como: 'Elige qué comparar. En la demo hay datos del curso pasado para comparar el mismo curso y trimestre.' },
