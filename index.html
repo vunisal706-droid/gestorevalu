@@ -1434,8 +1434,8 @@ const CURSOS_CONFIG = {
   '2ep': { label:'2.º EP',    tipo:'primaria', mats:['CMN','EAR','EFI','LCL','ING','MAT','REL','REV','ATEDU'] },
   '3ep': { label:'3.º EP',    tipo:'primaria', mats:['CMN','EAR','EFI','LCL','ING','MAT','REL','REV','ATEDU'] },
   '4ep': { label:'4.º EP',    tipo:'primaria', mats:['CMN','EAR','EFI','LCL','ING','MAT','REL','REV','ATEDU'] },
-  '5ep': { label:'5.º EP',    tipo:'primaria', mats:['CMN','EAR','EFI','LCL','ING','MAT','FR2','ALCT','REL','ATEDU'] },
-  '6ep': { label:'6.º EP',    tipo:'primaria', mats:['CMN','EAR','EFI','LCL','ING','MAT','FR2','ALCT','VCE','REL','ATEDU'] },
+  '5ep': { label:'5.º EP',    tipo:'primaria', mats:['CMN','EAR','EFI','LCL','ING','MAT','FR2','ALCT','REL','REV','ATEDU'] },
+  '6ep': { label:'6.º EP',    tipo:'primaria', mats:['CMN','EAR','EFI','LCL','ING','MAT','FR2','ALCT','VCE','REL','REV','ATEDU'] },
   // TEA
   'tea': { label:'Aula TEA',  tipo:'tea',      mats:['ACCCI','ACL','ACPMF','REL'] },
 };
@@ -1444,6 +1444,16 @@ const GRADES_PRIMARIA  = ['SB','NT','BI','SU','IN'];
 const GRADES_INFANTIL  = ['EXC','BUE','ADE','NAD'];
 const GRADES_TEA       = ['BUE','ADE'];
 const GRADES_ALL = new Set([...GRADES_PRIMARIA,...GRADES_INFANTIL,...GRADES_TEA,'BL','*']);
+
+// Materias del curso; si el acta trae Religión Evangélica (REV) y el curso no la tiene prevista, se añade
+function matsImport(cursoId, rows) {
+  const mats = (CURSOS_CONFIG[cursoId]?.mats || []).slice();
+  if (!mats.includes('REV') && rows.some(r => r._structured && r.notas && r.notas['REV'])) {
+    const i = mats.indexOf('REL');
+    mats.splice(i < 0 ? mats.length : i + 1, 0, 'REV');
+  }
+  return mats;
+}
 
 function gradeList(tipo) {
   if (tipo==='primaria') return GRADES_PRIMARIA;
@@ -2582,8 +2592,7 @@ function parsePdfTextTEA(text, tipo) {
 // IMPORT PREVIEW TABLE
 // ═══════════════════════════════════════════════════════════════
 function renderImportPreview(rows, tipo, cursoId) {
-  const cfg = CURSOS_CONFIG[cursoId];
-  const mats = cfg ? cfg.mats : [];
+  const mats = matsImport(cursoId, rows);
   const warn = document.getElementById('imp-warnings');
 
   if (!rows.length) {
@@ -2659,8 +2668,7 @@ function updateParsedGrade(ri, matOrIdx, val) {
 // ═══════════════════════════════════════════════════════════════
 function saveImport() {
   const { tipo, cursoId, rows } = state.imp.parsed;
-  const cfg = CURSOS_CONFIG[cursoId];
-  const mats = cfg.mats;
+  const mats = matsImport(cursoId, rows);
 
   // Build structured students array
   const alumnos = rows.map((row, i) => {
@@ -6059,13 +6067,13 @@ function entrar(ficha) {
 // Aviso de novedades: sale una sola vez por dispositivo
 function avisoNovedad() {
   if (window._demo) return;
-  const ID = 'gestorevalu-nov-2026-12-10d';
+  const ID = 'gestorevalu-nov-2026-12-16';
   try { if (localStorage.getItem('gestorevalu-novedades') === ID) return; localStorage.setItem('gestorevalu-novedades', ID); } catch (e) { return; }
   const d = document.createElement('div');
   d.style.cssText = 'position:fixed;inset:0;background:rgba(0,0,0,.35);z-index:99999;display:flex;align-items:center;justify-content:center;padding:16px';
   d.innerHTML = '<div style="background:#fff;border-radius:14px;max-width:380px;padding:20px;box-shadow:0 10px 30px rgba(0,0,0,.2);font-family:inherit">' +
     '<div style="font-weight:800;font-size:1.05rem;margin-bottom:8px">✨ Novedad</div>' +
-    '<div style="line-height:1.5;font-size:.92rem">📄 Ya se puede subir la actilla de Séneca <b>en PDF, tal cual</b>: la app lee bien las notas y detecta el curso sola.</div>' +
+    '<div style="line-height:1.5;font-size:.92rem">⛪ 5.º y 6.º ya cuentan <b>Religión Evangélica (REV)</b>. Vuelve a subir sus actillas del 1.er trimestre para corregir el recuento.</div>' +
     '<button style="margin-top:14px;background:#1565C0;color:#fff;border:0;border-radius:8px;padding:9px 16px;font-weight:700;cursor:pointer">Entendido</button></div>';
   d.querySelector('button').onclick = () => d.remove();
   document.body.appendChild(d);
