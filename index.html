@@ -2228,6 +2228,19 @@ function resetImport() {
 // ═══════════════════════════════════════════════════════════════
 // PARSE FILE
 // ═══════════════════════════════════════════════════════════════
+// Explica por qué no se han podido leer las notas
+function avisoSinNotas(tipo, cursoId, ext) {
+  const t = state.imp.textoLeido, esc = x => String(x).replace(/[&<>]/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;'}[c]));
+  const cods = [...new Set((t || '').split(/\s+/).map(normArea).filter(m => /^[A-Z0-9]{2,6}$/.test(m)).filter(m => GRADES_ALL.has(m) || Object.values(CURSOS_CONFIG).some(c => c.mats.includes(m))))];
+  let msg = 'No he encontrado notas de <b>' + esc((CURSOS_CONFIG[cursoId] || {label: cursoId}).label) + '</b> en este archivo. ';
+  if (t !== undefined && t.trim().length < 40) msg += 'El archivo no tiene texto: seguramente la tabla es una imagen. Descarga otra vez el acta de Séneca.';
+  else if (ext === 'pdf') msg += 'Prueba a pasar el acta a Word (.docx) y súbela así.' + (cods.length ? ' He leído: ' + esc(cods.join(', ')) + '.' : '');
+  else msg += 'Comprueba que el tipo de curso de arriba es el correcto.' + (cods.length ? ' He leído: ' + esc(cods.join(', ')) + '.' : ' No reconozco ninguna materia ni calificación.');
+  const prev = document.getElementById('imp-preview-raw');
+  prev.style.display = 'block'; prev.innerHTML = '⚠️ ' + msg;
+  toast('⚠️ No se encontraron notas en el archivo', true);
+}
+
 async function parseFile() {
   const file = state.imp.file;
   const tipo = document.getElementById('imp-tipo').value;
@@ -2238,6 +2251,7 @@ async function parseFile() {
   if (cursoId === 'tea' && !fbo) return toast('⚠️ Escribe de qué FBO es el acta (la edad)', true);
 
   toast('⏳ Leyendo archivo...');
+  state.imp.textoLeido = undefined;
 
   try {
     let rows = [];
@@ -2255,7 +2269,7 @@ async function parseFile() {
     }
 
     if (!rows || !rows.length) {
-      toast('⚠️ No se encontraron notas en el archivo', true);
+      avisoSinNotas(tipo, cursoId, ext);
       return;
     }
 
@@ -2272,6 +2286,33 @@ async function parseFile() {
     console.error(err);
     toast('❌ Error leyendo el archivo: ' + err.message, true);
   }
+}
+
+// Los ámbitos de FBO salen cortados de distinta forma según el acta (ACCC, ACCCI, ACPM, ACPMF, ACPMFS…)
+function normArea(t) {
+  t = String(t || '').replace(/[\s.:]+/g, '').toUpperCase();
+  return /^ACCC/.test(t) ? 'ACCCI' : /^ACPM/.test(t) ? 'ACPMF' : /^ACL[A-Z]{0,4}\d?º?$/.test(t) ? 'ACL' : t;
+}
+
+// Actas de FBO cuya tabla se ha descolocado al pasarlas a Word: primero los ámbitos y después las notas, en orden
+function parseTeaSuelto(text) {
+  const esTea = m => ['ACCCI','ACPMF','ACL'].includes(m), mats = [], notas = [];
+  // Séneca deja a veces los ámbitos o las notas pegados (ACCCIACPMF, ADEADE)
+  text = text.replace(/AC(?=CC|PM|L[A-Z]{0,4}\b)/g, ' AC').replace(/(EXC|BUE|ADE|NAD)(?=EXC|BUE|ADE|NAD)/g, '$1 ');
+  for (const tk of text.split(/\s+/)) {
+    const g = cleanGrade(tk), m = normArea(tk);
+    if (/^(EXC|BUE|ADE|NAD)$/.test(g)) { if (mats.length) notas.push(g); }
+    else if (/^leyenda$/i.test(tk) && notas.length) break;
+    else if (!notas.length && (esTea(m) || (mats.length && ['REL','REV','ATEDU'].includes(m))) && !mats.includes(m)) mats.push(m);
+  }
+  if (!mats.some(esTea) || !notas.length) return [];
+  const rows = [];
+  for (let i = 0; i < notas.length; i += mats.length) {
+    const o = {}; mats.forEach((m, k) => { o[m] = notas[i + k] || ''; });
+    rows.push({ id: rows.length + 1, notas: o, _structured: true });
+  }
+  rows._revisar = notas.length % mats.length > 0;
+  return rows;
 }
 
 // ── Parse DOCX usando mammoth HTML (respeta celdas vacías) ────
@@ -2299,6 +2340,8 @@ async function parseDocx(file, tipo) {
   const prev = document.getElementById('imp-preview-raw');
   prev.style.display='block';
   prev.textContent = text.slice(0,500) + (text.length>500?'...':'');
+  state.imp.textoLeido = text;
+  if (tipo === 'tea') return parseTeaSuelto(text);
   return parseTextTable(text, tipo);
 }
 
@@ -2355,8 +2398,8 @@ function parseDocxHtmlTable(html, tipo) {
     for (let ri = 0; ri < Math.min(4, grid.length); ri++) {
       const row = grid[ri] || [];
       const map = {};
-      row.forEach((text, ci) => { if (knownMats.includes(text)) map[ci] = text; });
-      if (Object.keys(map).length >= 2) { headerRow = ri; headerColMap = map; break; }
+      row.forEach((text, ci) => { const m = normArea(text); if (knownMats.includes(m)) map[ci] = m; });
+      if (Object.keys(map).length >= (tipo === 'tea' ? 1 : 2)) { headerRow = ri; headerColMap = map; break; }
     }
     if (headerRow === -1) continue;
 
@@ -2457,8 +2500,8 @@ function parseOdtXmlTable(xml, tipo) {
     for (let ri = 0; ri < Math.min(4, grid.length); ri++) {
       const row = grid[ri] || [];
       const map = {};
-      row.forEach((text, ci) => { if (text && knownMats.includes(text.trim())) map[ci] = text.trim(); });
-      if (Object.keys(map).length >= 2) { headerRow = ri; headerColMap = map; break; }
+      row.forEach((text, ci) => { const m = normArea(text); if (text && knownMats.includes(m)) map[ci] = m; });
+      if (Object.keys(map).length >= (tipo === 'tea' ? 1 : 2)) { headerRow = ri; headerColMap = map; break; }
     }
     if (headerRow === -1) continue;
 
@@ -2495,20 +2538,21 @@ async function parsePdf(file, tipo) {
   const pdf = await pdfjsLib.getDocument({ data: await file.arrayBuffer() }).promise;
   const KNOWN = ['ING','REL','REV','ATEDU','CA','DEE','CRR','CMN','LCL','MAT','EFI','EAR','FR2','ALCT','VCE','ACCCI','ACL','ACPMF'];
   const GR = /^(SB|NT|BI|SU|IN|EXC|BUE|ADE|NAD)\*?$/i;
-  const esArea = t => { t = t.replace(/\s+/g,'').toUpperCase(); return KNOWN.includes(t) || (/º$/.test(t) && KNOWN.includes(t.replace(/\d?º$/,''))) || /^FR2\dº$/.test(t); };
-  const alumnos = []; let cols = null;
+  const esArea = t => { t = normArea(t); return KNOWN.includes(t) || (/º$/.test(t) && KNOWN.includes(t.replace(/\d?º$/,''))) || /^FR2\dº$/.test(t); };
+  const alumnos = []; let cols = null, texto = '';
   for (let p = 1; p <= pdf.numPages; p++) {
     const tc = await (await pdf.getPage(p)).getTextContent();
     const it = tc.items.filter(i => i.str && i.str.trim()).map(i => ({ s: i.str.trim(), x: i.transform[4], y: i.transform[5], w: i.width }));
     const lineas = [];
     it.slice().sort((a, b) => b.y - a.y || a.x - b.x).forEach(i => { const l = lineas.find(L => Math.abs(L.y - i.y) < 3); if (l) l.it.push(i); else lineas.push({ y: i.y, it: [i] }); });
     lineas.sort((a, b) => b.y - a.y); lineas.forEach(L => L.it.sort((a, b) => a.x - b.x));
+    lineas.forEach(L => { let fin = null; L.it.forEach(i => { texto += (fin !== null && i.x - fin > 1 ? ' ' : '') + i.s; fin = i.x + i.w; }); texto += '\n'; });
     let empezado = false;
     for (const L of lineas) {
       const h = [];
       L.it.forEach(i => { const l = h[h.length - 1]; if (l && i.x - (l.x + l.w) < 2 && /^\d?\s*º$/.test(i.s)) { l.s += i.s; l.w = i.x + i.w - l.x; } else h.push({ ...i }); });
-      if (!empezado && h.filter(i => esArea(i.s)).length >= 2 && !L.it.some(i => GR.test(i.s))) {
-        cols = h.filter(i => esArea(i.s)).map(i => ({ m: i.s.replace(/\s+/g,'').toUpperCase(), c: i.x + i.w / 2 }));
+      if (!empezado && h.filter(i => esArea(i.s)).length >= 2 && new Set(h.map(i => normArea(i.s)).filter(m => KNOWN.includes(m))).size >= 2 && !L.it.some(i => GR.test(i.s))) {
+        cols = h.filter(i => esArea(i.s)).map(i => ({ m: normArea(i.s), c: i.x + i.w / 2 }));
         continue;
       }
       if (!cols) continue;
@@ -2527,6 +2571,12 @@ async function parsePdf(file, tipo) {
       const prev = alumnos.find(x => x.id === id);
       if (prev) Object.assign(prev.notas, a); else alumnos.push({ id, notas: a });
     }
+  }
+  state.imp.textoLeido = texto;
+  if (tipo === 'tea') {
+    // Si faltan ámbitos por leer en la tabla, se prueba por orden de lectura
+    const suelto = parseTeaSuelto(texto), cuenta = l => l.reduce((n, r) => n + Object.values(r.notas).filter(Boolean).length, 0);
+    if (cuenta(suelto) > cuenta(alumnos)) return suelto;
   }
   const prevEl = document.getElementById('imp-preview-raw');
   prevEl.style.display = 'block';
@@ -2656,6 +2706,7 @@ function renderImportPreview(rows, tipo, cursoId) {
 
   // Check for issues (solo para formato legacy sin _structured)
   let warnings = [];
+  if (rows._revisar) warnings.push('Falta alguna nota en la tabla: comprueba que cada una está en su ámbito');
   rows.forEach((r,i) => {
     if (!r._structured && Array.isArray(r.notas)) {
       const coreCount = mats.filter(m=>m!=='REL'&&m!=='REV'&&m!=='ATEDU').length;
@@ -6268,13 +6319,13 @@ function entrar(ficha) {
 // Aviso de novedades: sale una sola vez por dispositivo
 function avisoNovedad() {
   if (window._demo) return;
-  const ID = 'gestorevalu-nov-2026-12-17b';
+  const ID = 'gestorevalu-nov-2026-12-17c';
   try { if (localStorage.getItem('gestorevalu-novedades') === ID) return; localStorage.setItem('gestorevalu-novedades', ID); } catch (e) { return; }
   const d = document.createElement('div');
   d.style.cssText = 'position:fixed;inset:0;background:rgba(0,0,0,.35);z-index:99999;display:flex;align-items:center;justify-content:center;padding:16px';
   d.innerHTML = '<div style="background:#fff;border-radius:14px;max-width:380px;padding:20px;box-shadow:0 10px 30px rgba(0,0,0,.2);font-family:inherit">' +
     '<div style="font-weight:800;font-size:1.05rem;margin-bottom:8px">✨ Novedad</div>' +
-    '<div style="line-height:1.5;font-size:.92rem">🧩 Ya puedes subir las actas del <b>Aula TEA</b>: una por cada FBO, y la app junta los resultados.</div>' +
+    '<div style="line-height:1.5;font-size:.92rem">🧩 Ya puedes subir las actas del <b>Aula TEA</b>: una por cada FBO, y la app junta los resultados. Ahora lee más formatos de acta.</div>' +
     '<button style="margin-top:14px;background:#1565C0;color:#fff;border:0;border-radius:8px;padding:9px 16px;font-weight:700;cursor:pointer">Entendido</button></div>';
   d.querySelector('button').onclick = () => d.remove();
   document.body.appendChild(d);
