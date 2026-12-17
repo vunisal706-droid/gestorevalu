@@ -1055,8 +1055,16 @@ if ('serviceWorker' in navigator) {
       <div class="card-title">✏️ Revisa las notas extraídas — <span id="imp-curso-label"></span></div>
       <div class="alert alert-amber" id="imp-warnings" style="display:none"></div>
       <div class="table-wrap" id="imp-table-wrap"></div>
-      <div style="margin-top:12px;display:flex;gap:10px">
+      <div id="no-asisten-panel" class="alert alert-info" style="display:none;margin-top:12px">
+        <label for="no-asisten-nums" style="font-weight:700;display:block;margin-bottom:4px">Nº del alumnado que ya no está en el colegio</label>
+        <div style="font-size:12px;margin-bottom:8px">Escribe su número en la tabla, separado por comas si hay varios. Sus notas no contarán en los resultados.</div>
+        <input id="no-asisten-nums" type="text" inputmode="text" autocomplete="off" placeholder="Ej.: 3, 12" oninput="leerNoAsisten()"
+          style="width:100%;max-width:260px;padding:9px 12px;border:2px solid var(--grisC);border-radius:8px;font-size:15px;font-weight:700">
+        <div id="no-asisten-info" aria-live="polite" style="font-size:12px;font-weight:700;margin-top:8px"></div>
+      </div>
+      <div style="margin-top:12px;display:flex;gap:10px;flex-wrap:wrap">
         <button class="btn btn-green" onclick="saveImport()">💾 Guardar notas</button>
+        <button class="btn btn-ghost" id="btn-no-asisten" onclick="toggleNoAsisten()">🚫 Alumnos no matriculados</button>
         <button class="btn btn-ghost btn-sm" onclick="goImportStep(2)">← Volver</button>
       </div>
     </div>
@@ -1561,6 +1569,7 @@ function syncFromFirebase() {
           tipo:      record.tipo,
           mats:      record.mats,
           alumnos:   record.alumnos,
+          noAsisten: record.noAsisten || [],
           stats:     record.stats,
           updatedAt: record.updatedAt
         };
@@ -1883,7 +1892,8 @@ function updateInicioDashboard() {
     m.pctNeg = m.total ? Math.round(m.neg / m.total * 100) : 0;
   });
 
-  document.getElementById('kpi-alumnos').textContent = totalAlumnos;
+  const notaCentro = notaNACentro(data);
+  document.getElementById('kpi-alumnos').textContent = totalAlumnos + (notaCentro ? ' *' : '');
   document.getElementById('kpi-pos').textContent = totalNotas ? Math.round(totalPos/totalNotas*100)+'%' : '—';
   document.getElementById('kpi-neg').textContent = totalNotas ? Math.round(totalNeg/totalNotas*100)+'%' : '—';
 
@@ -1891,6 +1901,9 @@ function updateInicioDashboard() {
   const chartsCard = document.getElementById('inicio-charts-card');
   if (chartsCard) {
     chartsCard.style.display = cursoIds.length > 0 ? 'block' : 'none';
+    let pie = document.getElementById('inicio-nota-na');
+    if (!pie) { pie = document.createElement('div'); pie.id = 'inicio-nota-na'; chartsCard.prepend(pie); }
+    pie.innerHTML = htmlNotaNA(notaCentro);
   }
 
   // Renderizar gráficas del centro
@@ -1913,11 +1926,11 @@ function updateInicioDashboard() {
       return `<div style="background:#F8F9FC;border-radius:10px;padding:14px;
         border-left:4px solid ${color};cursor:pointer"
         onclick="showSection('cursos');selectCurso('${id}')">
-        <div style="font-weight:700;font-size:14px;color:#263238">${cfg.label}</div>
+        <div style="font-weight:700;font-size:14px;color:#263238">${cfg.label}${astNA(c)}</div>
         <div style="font-size:22px;font-weight:800;color:${color};margin:4px 0">${pct}%</div>
         <div style="font-size:11px;color:var(--gris)">${c.alumnos?c.alumnos.length:0} alumnos · ${c.stats?c.stats.total:0} cal.</div>
       </div>`;
-    }).join('') + '</div>';
+    }).join('') + '</div>' + htmlNotaNA(notaCentro);
 }
 
 // ═══════════════════════════════════════════════════════════════
@@ -2644,6 +2657,90 @@ function renderImportPreview(rows, tipo, cursoId) {
 
   html += `</tbody></table>`;
   document.getElementById('imp-table-wrap').innerHTML = html;
+  resetNoAsisten();
+}
+
+// ── Alumnado que figura en el acta pero no asiste al centro ───
+// Se guarda aparte (noAsisten), así ningún cálculo ni gráfica lo cuenta.
+function toggleNoAsisten() {
+  const pan = document.getElementById('no-asisten-panel');
+  const abrir = pan.style.display === 'none';
+  pan.style.display = abrir ? 'block' : 'none';
+  if (abrir) document.getElementById('no-asisten-nums').focus();
+}
+
+function resetNoAsisten() {
+  state.imp.noAsisten = []; state.imp.noAsistenMal = [];
+  document.getElementById('no-asisten-panel').style.display = 'none';
+  document.getElementById('no-asisten-nums').value = '';
+  leerNoAsisten();
+}
+
+function leerNoAsisten() {
+  const total = state.imp.parsed ? state.imp.parsed.rows.length : 0;
+  const nums = [...new Set((document.getElementById('no-asisten-nums').value.match(/\d+/g) || []).map(Number))].sort((a,b)=>a-b);
+  const ok = nums.filter(n => n >= 1 && n <= total), mal = nums.filter(n => n < 1 || n > total);
+  state.imp.noAsisten = ok; state.imp.noAsistenMal = mal;
+  document.querySelectorAll('#imp-table-wrap tbody tr').forEach((tr, i) => {
+    const m = ok.includes(i + 1);
+    tr.style.opacity = m ? '.4' : '';
+    tr.style.textDecoration = m ? 'line-through' : '';
+    tr.cells[0].textContent = (i + 1) + (m ? ' *' : '');
+  });
+  document.getElementById('btn-no-asisten').textContent = '🚫 Alumnos no matriculados' + (ok.length ? ' (' + ok.length + ')' : '');
+  let info = ok.length ? '✅ No contarán: nº ' + ok.join(', ') : '';
+  if (mal.length) info += (info ? ' · ' : '') + '⚠️ No existe en la tabla: nº ' + mal.join(', ');
+  // Recordatorio de lo marcado antes en este mismo curso escolar
+  if (!nums.length && state.imp.parsed) {
+    for (let t = Number(state.trimestre); t >= 1 && !info; t--) {
+      const prev = numNoAsisten(getDataY(state.anyo, t)[state.imp.parsed.cursoId]);
+      if (prev) info = '💡 En el ' + (t === 2 ? '2.º' : t + '.er') + ' trimestre marcaste: nº ' + getDataY(state.anyo, t)[state.imp.parsed.cursoId].noAsisten.map(a => a.num).join(', ');
+    }
+  }
+  document.getElementById('no-asisten-info').textContent = info;
+}
+
+function numNoAsisten(c) { return c && c.noAsisten ? c.noAsisten.length : 0; }
+function astNA(c) { return numNoAsisten(c) ? ' *' : ''; }
+function numAl(a, i) { return a && a.num ? a.num : i + 1; }
+
+// Nota al pie de un grupo
+function notaNA(c) {
+  const n = numNoAsisten(c);
+  if (!n) return '';
+  return (n === 1
+    ? '* En el acta oficial de este grupo figura 1 alumno/a que no asiste al centro por traslado de la unidad familiar a otra comunidad autónoma o país. Sus calificaciones'
+    : `* En el acta oficial de este grupo figuran ${n} alumnos/as que no asisten al centro por traslado de la unidad familiar a otra comunidad autónoma o país. Sus calificaciones`)
+    + ' no se han computado en estos resultados.';
+}
+
+// Nota al pie para varios grupos o periodos: [[etiqueta, datos], ...]
+function notaNAVarios(pares) {
+  const l = pares.filter(([, c]) => numNoAsisten(c)).map(([e, c]) => `${e} (${numNoAsisten(c)})`);
+  return l.length ? `* En las actas oficiales figura alumnado que no asiste al centro por traslado de la unidad familiar a otra comunidad autónoma o país: ${l.join(', ')}. Sus calificaciones no se han computado en estos resultados.` : '';
+}
+function notaNACentro(data) {
+  return notaNAVarios(Object.entries(data).map(([id, c]) => [(CURSOS_CONFIG[id] || {label:id}).label, c]));
+}
+function htmlNotaNA(txt) {
+  return txt ? `<p class="nota-na" style="font-size:12px;color:#455A64;background:#F5F7FB;border-left:3px solid var(--azulM);border-radius:6px;padding:8px 12px;margin:10px 0">${txt}</p>` : '';
+}
+// Asterisco en los títulos de las gráficas y tablas de un bloque
+function astTitulos(cont) {
+  cont.querySelectorAll('.card-title').forEach(t => t.append(' *'));
+}
+// Nota al pie de todas las páginas de un PDF
+function pieNotaNA(doc, txt) {
+  if (!txt) return;
+  const w = doc.internal.pageSize.getWidth(), h = doc.internal.pageSize.getHeight();
+  const n = doc.internal.getNumberOfPages();
+  for (let i = 1; i <= n; i++) {
+    doc.setPage(i);
+    doc.setFont('helvetica','italic'); doc.setFontSize(6.5); doc.setTextColor(80,80,80);
+    const lin = doc.splitTextToSize(txt, w - 24);
+    doc.text(lin, 12, h - 3 - (lin.length - 1) * 2.7);
+  }
+  doc.setTextColor(0,0,0);
 }
 
 function getNotaFromRow(row, mat, mi) {
@@ -2670,19 +2767,25 @@ function saveImport() {
   const { tipo, cursoId, rows } = state.imp.parsed;
   const mats = matsImport(cursoId, rows);
 
+  if ((state.imp.noAsistenMal || []).length) return toast('⚠️ Revisa los números de alumnos no matriculados: ' + state.imp.noAsistenMal.join(', ') + ' no está en la tabla', true);
+  const fuera = new Set(state.imp.noAsisten || []);
+  if (fuera.size && fuera.size >= rows.length) return toast('⚠️ Has marcado a todo el grupo como no matriculado', true);
+
   // Build structured students array
-  const alumnos = rows.map((row, i) => {
+  const todos = rows.map((row, i) => {
     const notas = {};
     mats.forEach((mat, mi) => { notas[mat] = getNotaFromRow(row, mat, mi); });
     return { id: 'a' + (i+1), num: i+1, notas };
   });
+  const alumnos = todos.filter(a => !fuera.has(a.num));
+  const noAsisten = todos.filter(a => fuera.has(a.num));
 
   // Compute stats
   const stats = computeStats(alumnos, mats, tipo);
   const updatedAt = new Date().toISOString();
 
   const data = getData();
-  data[cursoId] = { tipo, mats, alumnos, stats, updatedAt };
+  data[cursoId] = { tipo, mats, alumnos, noAsisten, stats, updatedAt };
 
   saveState();
 
@@ -2691,13 +2794,14 @@ function saveImport() {
     const fbKey = (state.anyo + '_T' + state.trimestre + '_' + cursoId)
       .replace(/\//g, '-').replace(/\./g, '_');
     window._saveDoc('evaluaciones', fbKey,
-      { tipo, mats, alumnos, stats, anyo: state.anyo, trimestre: state.trimestre, cursoId, updatedAt }
+      { tipo, mats, alumnos, noAsisten, stats, anyo: state.anyo, trimestre: state.trimestre, cursoId, updatedAt }
     ).then(() => toast('☁️ Guardado en Firebase'))
      .catch(e => { console.warn('Firebase save error:', e); toast('⚠️ Error al guardar en Firebase', true); });
   }
 
   document.getElementById('save-summary').textContent =
-    `${alumnos.length} alumnos · ${mats.length} materias · ${stats.total} calificaciones guardadas`;
+    `${alumnos.length} alumnos · ${mats.length} materias · ${stats.total} calificaciones guardadas` +
+    (noAsisten.length ? ` · ${noAsisten.length} no computado/s (nº ${noAsisten.map(a => a.num).join(', ')})` : '');
 
   updateInicioDashboard();
   populateCursosChips();
@@ -2733,7 +2837,7 @@ function checkQuadrature(alumnos, mats, cursoId) {
       const atedu = a.notas['ATEDU'] ? 1 : 0;
       const sum = rel + rev + atedu;
       if (sum === 1) okReligion++;
-      else failReligion.push(i + 1);
+      else failReligion.push(numAl(a, i));
     });
 
     const grupoREL = hasREV ? 'REL + REV + ATEDU' : 'REL + ATEDU';
@@ -2755,7 +2859,7 @@ function checkQuadrature(alumnos, mats, cursoId) {
       const alct = a.notas['ALCT'] ? 1 : 0;
       const sum = fr2 + alct;
       if (sum === 1) okFrances++;
-      else failFrances.push(i + 1);
+      else failFrances.push(numAl(a, i));
     });
 
     if (failFrances.length === 0) {
@@ -2847,7 +2951,7 @@ function populateCursosChips() {
       border:3px solid ${color};background:#fff;color:${color};cursor:pointer;
       transition:all .2s" onmouseover="this.style.background='${color}';this.style.color='#fff'"
       onmouseout="this.style.background='#fff';this.style.color='${color}'">
-      ${cfg.label} (${pct}%)
+      ${cfg.label} (${pct}%)${astNA(c)}
     </button>`;
   }).join('');
 
@@ -2883,7 +2987,7 @@ function selectCurso(cursoId) {
     <div class="kpi-lbl">✅ Positivos</div></div>`;
   if (negPct > 0) kpiHtml += `<div class="kpi neg"><div class="kpi-val">${negPct}%</div>
     <div class="kpi-lbl">❌ Negativos</div></div>`;
-  kpiHtml += `<div class="kpi sb"><div class="kpi-val">${numAlumnos}</div>
+  kpiHtml += `<div class="kpi sb"><div class="kpi-val">${numAlumnos}${astNA(c)}</div>
     <div class="kpi-lbl">👨‍🎓 Alumnos</div></div>`;
   kpiHtml += `<div class="kpi pos"><div class="kpi-val">${c.mats.length}</div>
     <div class="kpi-lbl">📚 Materias</div></div>`;
@@ -2929,17 +3033,17 @@ function selectCurso(cursoId) {
         suspensasPorAlumno[1]++;
         // Guardar qué materia
         const matSus = c.mats.find(m => negGradesSet.has(a.notas[m]));
-        detalleSuspensas.push({ alumno: idx + 1, materia: matSus });
+        detalleSuspensas.push({ alumno: numAl(a, idx), materia: matSus });
       }
       else if (negCount === 2) {
         suspensasPorAlumno[2]++;
         const matsSus = c.mats.filter(m => negGradesSet.has(a.notas[m]));
-        detalleSuspensas.push({ alumno: idx + 1, materias: matsSus });
+        detalleSuspensas.push({ alumno: numAl(a, idx), materias: matsSus });
       }
       else {
         suspensasPorAlumno['3+']++;
         const matsSus = c.mats.filter(m => negGradesSet.has(a.notas[m]));
-        detalleSuspensas.push({ alumno: idx + 1, materias: matsSus, count: negCount });
+        detalleSuspensas.push({ alumno: numAl(a, idx), materias: matsSus, count: negCount });
       }
     });
   }
@@ -2993,7 +3097,7 @@ function selectCurso(cursoId) {
       const notas = c.mats.map(m => a.notas[m]).filter(v => v && v !== '');
       const posCount = notas.filter(v => posGradesSet.has(v)).length;
       const alumPct = notas.length ? Math.round(posCount/notas.length*100) : 0;
-      stuHtml += `<tr><td>${i+1}</td>` +
+      stuHtml += `<tr><td>${numAl(a,i)}</td>` +
         c.mats.map(m => {
           const v = a.notas[m] || '';
           return v ? `<td><span class="pill g-${v}">${v}</span></td>` :
@@ -3001,6 +3105,10 @@ function selectCurso(cursoId) {
         }).join('') +
         `<td style="font-weight:700;color:${alumPct>=80?'var(--verdeM)':alumPct>=60?'var(--ambar)':'var(--rojo)'}">
           ${alumPct}%</td></tr>`;
+    });
+    (c.noAsisten || []).forEach(a => {
+      stuHtml += `<tr style="opacity:.5"><td>${a.num} *</td>` +
+        c.mats.map(m => `<td>${a.notas[m] || '—'}</td>`).join('') + `<td>No computa</td></tr>`;
     });
   }
   stuHtml += `</tbody></table></div></div>`;
@@ -3017,7 +3125,7 @@ function selectCurso(cursoId) {
 
   detail.innerHTML = `
     <div style="margin-bottom:16px;display:flex;align-items:center;justify-content:space-between;flex-wrap:wrap;gap:10px">
-      <h2 style="font-family:'Crimson Pro',serif;font-size:22px;color:var(--azul)">${cfg.label} — T${state.trimestre}</h2>
+      <h2 style="font-family:'Crimson Pro',serif;font-size:22px;color:var(--azul)">${cfg.label} — T${state.trimestre}${astNA(c)}</h2>
       <div style="display:flex;gap:8px">
         <button class="btn btn-ghost btn-sm" onclick="showSection('importar');autoSelect('${cursoId}')">
           ✏️ Editar notas
@@ -3028,6 +3136,7 @@ function selectCurso(cursoId) {
       </div>
     </div>
 
+    ${htmlNotaNA(notaNA(c))}
     ${alertHtml}
     ${kpiHtml}
 
@@ -3129,7 +3238,9 @@ function selectCurso(cursoId) {
 
     ${tblHtml}
     ${stuHtml}
+    ${htmlNotaNA(notaNA(c))}
   `;
+  if (numNoAsisten(c)) astTitulos(detail);
 
   // Render all charts
   setTimeout(() => renderCursoCharts(cursoId, c, grades), 50);
@@ -3340,7 +3451,7 @@ function renderCursoCharts(id, c, grades) {
     _charts['c-alumnos-'+id] = new Chart(alumnosEl, {
       type:'bar',
       data:{
-        labels: c.alumnos.map((_,i) => 'Alumno '+(i+1)),
+        labels: c.alumnos.map((a,i) => 'Alumno '+numAl(a,i)),
         datasets:[{
           label:'% Positivos',
           data: alumPcts,
@@ -3428,7 +3539,7 @@ function renderCursoCharts(id, c, grades) {
       const alumPct = notas.length ? Math.round(posCount/notas.length*100) : 0;
       const rowBg = i % 2 === 0 ? '#fff' : '#F8F9FC';
       html += `<tr style="background:${rowBg}">
-        <td style="padding:5px 8px;font-weight:600;background:${rowBg};position:sticky;left:0;z-index:1;white-space:nowrap;border-right:2px solid #E0E0E0">Alum.${i+1}</td>`;
+        <td style="padding:5px 8px;font-weight:600;background:${rowBg};position:sticky;left:0;z-index:1;white-space:nowrap;border-right:2px solid #E0E0E0">Alum.${numAl(a,i)}</td>`;
       c.mats.forEach(m => {
         const v = a.notas[m] || '';
         const bg = gradeToColor[v] || '#ECEFF1';
@@ -3545,7 +3656,7 @@ function generateActaForCurso(cursoId) {
     doc.setFontSize(11); doc.setFont('helvetica','bold');
     doc.text('CEIP CAPITULACIONES DE SANTA FE — ACTA DE EVALUACIÓN', w/2, 8, {align:'center'});
     doc.setFontSize(9); doc.setFont('helvetica','normal');
-    doc.text(`${cfg.label}  ·  ${TRIM_NAMES[TRIM]}  ·  Curso ${state.anyo}`, w/2, 15, {align:'center'});
+    doc.text(`${cfg.label}${astNA(c)}  ·  ${TRIM_NAMES[TRIM]}  ·  Curso ${state.anyo}`, w/2, 15, {align:'center'});
     doc.setTextColor(255,255,255); doc.setFontSize(7);
     doc.text(`Página ${pageNum}`, w-8, 21.5, {align:'right'});
     doc.setTextColor(0,0,0);
@@ -3557,10 +3668,10 @@ function generateActaForCurso(cursoId) {
   addHeader(1);
 
   const head1 = [['Nº', ...c.mats]];
-  const body1 = c.alumnos.map((a,i) => [
-    String(i+1),
-    ...c.mats.map(m => a.notas[m] || '—')
-  ]);
+  const body1 = c.alumnos.map((a,i) => ({ n: numAl(a,i), a }))
+    .concat((c.noAsisten || []).map(a => ({ n: a.num, a, fuera: true })))
+    .sort((x,y) => x.n - y.n)
+    .map(x => [x.n + (x.fuera ? ' *' : ''), ...c.mats.map(m => x.a.notas[m] || '—')]);
 
   doc.autoTable({
     head: head1, body: body1,
@@ -3574,6 +3685,9 @@ function generateActaForCurso(cursoId) {
         const v = d.cell.raw;
         if (GRADE_COLORS[v]) { d.cell.styles.textColor=GRADE_COLORS[v]; d.cell.styles.fontStyle='bold'; }
         if (v==='—') d.cell.styles.textColor=[180,180,180];
+      }
+      if (d.section==='body' && String(d.row.raw[0]).endsWith('*')) {
+        d.cell.styles.textColor=[160,160,160]; d.cell.styles.fontStyle='italic';
       }
     },
     margin:{ top:26, left:10, right:10 }
@@ -3599,7 +3713,7 @@ function generateActaForCurso(cursoId) {
   const negPct = pct(s.neg,s.total);
   if (negPct>0) doc.text(`✗ ${negPct}% NEGATIVOS`, xf+60, fY+5);
   doc.setTextColor(80,80,80); doc.setFont('helvetica','normal');
-  doc.text(`Total calificaciones: ${s.total}  |  Alumnado: ${c.alumnos.length}  |  Valoración: ${semaforo(pct(s.pos,s.total))}`, 14, fY+10);
+  doc.text(`Total calificaciones: ${s.total}  |  Alumnado: ${c.alumnos.length}${astNA(c)}  |  Valoración: ${semaforo(pct(s.pos,s.total))}`, 14, fY+10);
 
   // ════════════════════════════════════════════════════════
   // PÁGINA 2 — ESTADÍSTICAS POR MATERIA
@@ -3696,7 +3810,7 @@ function generateActaForCurso(cursoId) {
   y3 += 5;
 
   const alumNeg = c.alumnos
-    .map((a,i)=>({ num:i+1, materias:c.mats.filter(m=>neg2.includes(a.notas[m])), notas:a.notas }))
+    .map((a,i)=>({ num:numAl(a,i), materias:c.mats.filter(m=>neg2.includes(a.notas[m])), notas:a.notas }))
     .filter(a=>a.materias.length>0);
 
   if (alumNeg.length===0) {
@@ -3786,6 +3900,7 @@ function generateActaForCurso(cursoId) {
   });
   doc.text('Víctor Manuel Unica Salas', col1, dY+39, {align:'center'});
 
+  pieNotaNA(doc, notaNA(c));
   doc.save(`Acta_${cfg.label.replace(/[\.\s]/g,'')}_T${TRIM}_${state.anyo.replace('/','_')}.pdf`);
   toast('📄 Acta completa generada — 3 páginas');
 }
@@ -3822,7 +3937,7 @@ function generateInformeEjecutivo() {
     const s = c.stats;
     const topGrade = Object.entries(s.counts||{}).sort((a,b)=>b[1]-a[1])[0]?.[0] || '—';
     return [
-      cfg.label,
+      cfg.label + astNA(c),
       String(c.alumnos?.length||0),
       String(s.total||0),
       s.total ? Math.round(s.pos/s.total*100)+'%' : '—',
@@ -3836,7 +3951,7 @@ function generateInformeEjecutivo() {
   const totCalif   = allCursos.reduce((a,[,c])=>a+(c.stats?.total||0),0);
   const totPos     = allCursos.reduce((a,[,c])=>a+(c.stats?.pos||0),0);
   const totNeg     = allCursos.reduce((a,[,c])=>a+(c.stats?.neg||0),0);
-  bodyRes.push(['TOTAL CENTRO', String(totAlumnos), String(totCalif),
+  bodyRes.push(['TOTAL CENTRO', String(totAlumnos) + (notaNACentro(data) ? ' *' : ''), String(totCalif),
     totCalif?Math.round(totPos/totCalif*100)+'%':'—',
     totCalif?Math.round(totNeg/totCalif*100)+'%':'—', '']);
 
@@ -3868,7 +3983,7 @@ function generateInformeEjecutivo() {
     doc.setFontSize(10); doc.setFont('helvetica','bold');
     doc.setFillColor(240,242,249); doc.rect(14, startY-4, w-28, 8,'F');
     doc.setTextColor(26,35,126);
-    doc.text(`${cfg.label} — ${c.alumnos?.length||0} alumnos — ${s.total?Math.round(s.pos/s.total*100):0}% positivos`, 16, startY+1);
+    doc.text(`${cfg.label}${astNA(c)} — ${c.alumnos?.length||0} alumnos — ${s.total?Math.round(s.pos/s.total*100):0}% positivos`, 16, startY+1);
     doc.setTextColor(0,0,0);
     startY += 6;
 
@@ -3946,7 +4061,7 @@ function generateInformeEjecutivo() {
   const bodyAt = sorted.map(([id,c]) => {
     const pct = Math.round(c.stats.neg/c.stats.total*100);
     return [
-      (CURSOS_CONFIG[id]||{label:id}).label,
+      (CURSOS_CONFIG[id]||{label:id}).label + astNA(c),
       pct+'%',
       String(c.alumnos?.length||0),
       pct>=20 ? 'Alta' : pct>=10 ? 'Media' : 'Baja'
@@ -3959,6 +4074,7 @@ function generateInformeEjecutivo() {
     alternateRowStyles:{ fillColor:[255,235,238] },
   });
 
+  pieNotaNA(doc, notaNACentro(data));
   doc.save(`Informe_Ejecutivo_T${TRIM}_${state.anyo.replace('/','_')}.pdf`);
   toast('📊 Informe ejecutivo generado');
 }
@@ -4274,6 +4390,9 @@ function downloadPlanWord() {
     body += `</table>`;
   });
 
+  const notaPlan = notaNACentro(getData());
+  if (notaPlan) body += `<p style="font-size:9pt;color:#555"><em>${escPM(notaPlan)}</em></p>`;
+
   body += `
     <h2 style="color:#1A237E">Seguimiento y evaluación del plan</h2>
     <p>El presente Plan de Mejora de Resultados será objeto de seguimiento en las reuniones de los Equipos Docentes,
@@ -4382,6 +4501,15 @@ function renderComparativa() {
   if (vista === 'grupo') renderCompGrupo(cursoId, t1, t2, t3, grades, cfg);
   else if (vista === 'materia') renderCompMateria(cursoId, t1, t2, t3, grades, mats, cfg);
   else renderCompAlumno(cursoId, t1, t2, t3, grades, mats, cfg);
+  pieComparativa([['1.er trimestre', t1], ['2.º trimestre', t2], ['3.er trimestre', t3]]);
+}
+
+function pieComparativa(pares) {
+  const txt = notaNAVarios(pares);
+  if (!txt) return;
+  const content = document.getElementById('comp-content');
+  astTitulos(content);
+  content.insertAdjacentHTML('beforeend', htmlNotaNA(txt));
 }
 
 // ═══════════════════════════════════════════════════════════════
@@ -4438,6 +4566,7 @@ function renderComparativaAnyos() {
 
   if (vista === 'materia') renderCompAnyosMateria(cursoId, anyos, data, trim, grades, mats, cfg);
   else renderCompAnyosGrupo(cursoId, anyos, data, trim, grades, cfg);
+  pieComparativa(anyos.map((a, i) => [a, data[i]]));
 }
 
 function renderCompAnyosGrupo(id, anyos, data, trim, grades, cfg) {
@@ -5129,12 +5258,15 @@ function renderCompAlumno(id, t1, t2, t3, grades, mats, cfg) {
 
   function gNum(g){return {SB:5,NT:4,BI:3,SU:2,IN:1,EXC:4,BUE:3,ADE:2,NAD:1}[g]||0;}
 
-  const maxAlumnos = Math.max(...data.map(t=>t.alumnos.length));
+  // Se empareja por número de lista; quien ya no asiste en el último trimestre no se compara
+  const porNum = data.map(t => new Map(t.alumnos.map((a,i) => [numAl(a,i), a])));
+  const yaNo = new Set((data[data.length-1].noAsisten || []).map(a => a.num));
+  const listaNums = [...new Set(porNum.flatMap(m => [...m.keys()]))].filter(n => !yaNo.has(n)).sort((a,b) => a-b);
 
   const alumnos = [];
-  for (let i=0;i<maxAlumnos;i++) {
-    const byTrim = data.map(t=>{
-      const a=t.alumnos[i];
+  for (const n of listaNums) {
+    const byTrim = porNum.map(mapa=>{
+      const a=mapa.get(n);
       if (!a) return null;
       const total=mats.filter(m=>a.notas[m]).length;
       const pos=mats.filter(m=>posGrades.includes(a.notas[m])).length;
@@ -5142,7 +5274,7 @@ function renderCompAlumno(id, t1, t2, t3, grades, mats, cfg) {
     });
     const validPcts = byTrim.filter(Boolean).map(x=>x.pct);
     const diff = validPcts.length>=2 ? validPcts[validPcts.length-1]-validPcts[0] : 0;
-    alumnos.push({idx:i+1, byTrim, diff,
+    alumnos.push({idx:n, byTrim, diff,
       tendencia: diff>5?'mejora':diff<-5?'empeora':'estable'});
   }
 
@@ -5158,8 +5290,8 @@ function renderCompAlumno(id, t1, t2, t3, grades, mats, cfg) {
   const matTend = mats.map(mat=>{
     let mej=0,emp=0,est=0;
     if (data.length<2) return {mat,mej,emp,est};
-    for (let i=0;i<maxAlumnos;i++) {
-      const a1=data[0].alumnos[i], aL=data[data.length-1].alumnos[i];
+    for (const n of listaNums) {
+      const a1=porNum[0].get(n), aL=porNum[porNum.length-1].get(n);
       if (!a1||!aL) continue;
       const g1=gNum(a1.notas[mat]||''), gL=gNum(aL.notas[mat]||'');
       if (!g1||!gL) continue;
@@ -5228,7 +5360,7 @@ function renderCompAlumno(id, t1, t2, t3, grades, mats, cfg) {
 
     <div class="chart-card" style="margin-bottom:16px">
       <div class="card-title">📈 Evolución % positivos — todos los alumnos comparados entre trimestres</div>
-      <div style="height:${Math.max(220,maxAlumnos*26+60)}px;position:relative"><canvas id="${cEvolH}"></canvas></div>
+      <div style="height:${Math.max(220,listaNums.length*26+60)}px;position:relative"><canvas id="${cEvolH}"></canvas></div>
     </div>
 
     <div class="chart-grid" style="margin-bottom:16px">
@@ -5416,7 +5548,7 @@ function generateClaudePrompt() {
   function listaAlumnos(alumnos, mats, negGrades){
     return alumnos.map((a,i)=>{
       const malas=mats.filter(m=>negGrades.includes(a.notas[m]));
-      return malas.length ? `Alumno ${i+1}: suspenso en ${malas.join(', ')}` : null;
+      return malas.length ? `Alumno ${numAl(a,i)}: suspenso en ${malas.join(', ')}` : null;
     }).filter(Boolean);
   }
 
@@ -5433,6 +5565,10 @@ Año académico: ${anyo}
 Fecha de generación: ${new Date().toLocaleDateString('es-ES',{day:'2-digit',month:'long',year:'numeric'})}
 
 `;
+
+  const soloCurso = tipo === 'tea' ? 'tea' : tipo === 'curso' ? cursoSel : null;
+  const notaIA = soloCurso ? notaNA(data[soloCurso]) : notaNACentro(data);
+  if (notaIA) prompt += `NOTA METODOLÓGICA (inclúyela literalmente al pie del informe y marca con un asterisco los grupos afectados):\n${notaIA}\n\n`;
 
   // ══════════════════════════════════════════════════════════════
   // TIPO: EJECUTIVO
@@ -5699,7 +5835,7 @@ Extensión mínima: 1000 palabras.`;
     prompt += `DATOS INDIVIDUALES (anonimizados):\n`;
     tea.alumnos.forEach((a,i)=>{
       const notas = tea.mats.map(m=>`${m}:${a.notas[m]||'NC'}`).join(' | ');
-      prompt += `Alumno ${i+1}: ${notas}\n`;
+      prompt += `Alumno ${numAl(a,i)}: ${notas}\n`;
     });
     prompt += `\nResultados por área:\n`;
     tea.mats.forEach(mat=>{
@@ -5778,7 +5914,7 @@ Extensión mínima: 800 palabras. Muestra sensibilidad y rigor profesional.`;
     c.alumnos.forEach((a,i)=>{
       const row = c.mats.map(m=>a.notas[m]||'—').join(' | ');
       const tieneNeg = c.mats.some(m=>neg.includes(a.notas[m]));
-      prompt += `  Alumno ${i+1}: ${row}${tieneNeg?' ⚠️':''}\n`;
+      prompt += `  Alumno ${numAl(a,i)}: ${row}${tieneNeg?' ⚠️':''}\n`;
     });
 
     prompt += `
@@ -6067,13 +6203,13 @@ function entrar(ficha) {
 // Aviso de novedades: sale una sola vez por dispositivo
 function avisoNovedad() {
   if (window._demo) return;
-  const ID = 'gestorevalu-nov-2026-12-16';
+  const ID = 'gestorevalu-nov-2026-12-17';
   try { if (localStorage.getItem('gestorevalu-novedades') === ID) return; localStorage.setItem('gestorevalu-novedades', ID); } catch (e) { return; }
   const d = document.createElement('div');
   d.style.cssText = 'position:fixed;inset:0;background:rgba(0,0,0,.35);z-index:99999;display:flex;align-items:center;justify-content:center;padding:16px';
   d.innerHTML = '<div style="background:#fff;border-radius:14px;max-width:380px;padding:20px;box-shadow:0 10px 30px rgba(0,0,0,.2);font-family:inherit">' +
     '<div style="font-weight:800;font-size:1.05rem;margin-bottom:8px">✨ Novedad</div>' +
-    '<div style="line-height:1.5;font-size:.92rem">⛪ 5.º y 6.º ya cuentan <b>Religión Evangélica (REV)</b>. Vuelve a subir sus actillas del 1.er trimestre para corregir el recuento.</div>' +
+    '<div style="line-height:1.5;font-size:.92rem">🚫 Al subir una actilla, pulsa <b>Alumnos no matriculados</b> y escribe el número de quien ya no está en el colegio: sus notas no contarán.</div>' +
     '<button style="margin-top:14px;background:#1565C0;color:#fff;border:0;border-radius:8px;padding:9px 16px;font-weight:700;cursor:pointer">Entendido</button></div>';
   d.querySelector('button').onclick = () => d.remove();
   document.body.appendChild(d);
