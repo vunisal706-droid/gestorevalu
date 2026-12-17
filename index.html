@@ -1025,7 +1025,7 @@ if ('serviceWorker' in navigator) {
           <select class="form-select" id="imp-tipo" onchange="updateMaterias()">
             <option value="infantil">👶 Educación Infantil (EXC/BUE/ADE/NAD)</option>
             <option value="primaria">📚 Educación Primaria (SB/NT/BI/SU/IN)</option>
-            <option value="tea">🧩 Aula TEA (ADE/BUE)</option>
+            <option value="tea">🧩 Aula TEA (EXC/BUE/ADE/NAD)</option>
           </select>
         </div>
         <div class="form-group">
@@ -1036,6 +1036,11 @@ if ('serviceWorker' in navigator) {
             <option value="5a">5 Años</option>
           </select>
         </div>
+      </div>
+      <div class="form-group" id="imp-fbo-grupo" style="display:none">
+        <label class="form-label" for="imp-fbo">FBO de esta acta (edad)</label>
+        <input class="form-input" id="imp-fbo" type="number" min="3" max="21" inputmode="numeric" placeholder="Ej.: 8" style="max-width:140px">
+        <p style="font-size:12px;color:var(--gris);margin-top:4px">Sube una acta por cada FBO. Todas se juntan en los resultados del Aula TEA.</p>
       </div>
       <div class="form-group">
         <label class="form-label">Nombre del archivo detectado</label>
@@ -1054,6 +1059,7 @@ if ('serviceWorker' in navigator) {
     <div class="card">
       <div class="card-title">✏️ Revisa las notas extraídas — <span id="imp-curso-label"></span></div>
       <div class="alert alert-amber" id="imp-warnings" style="display:none"></div>
+      <div class="alert alert-info" id="imp-tea-info" style="display:none"></div>
       <div class="table-wrap" id="imp-table-wrap"></div>
       <div id="no-asisten-panel" class="alert alert-info" style="display:none;margin-top:12px">
         <label for="no-asisten-nums" style="font-weight:700;display:block;margin-bottom:4px">Nº del alumnado que ya no está en el colegio</label>
@@ -1080,7 +1086,7 @@ if ('serviceWorker' in navigator) {
       <!-- Panel de validación de cuadraturas -->
       <div id="quadrature-panel" style="text-align:left;margin:0 auto 24px;max-width:520px"></div>
       <div style="display:flex;gap:10px;justify-content:center;flex-wrap:wrap">
-        <button class="btn btn-primary" onclick="resetImport()">📤 Importar otro curso</button>
+        <button class="btn btn-primary" id="btn-importar-otro" onclick="resetImport()">📤 Importar otro curso</button>
         <button class="btn btn-blue" onclick="showSection('cursos');try{if(state.imp&&state.imp.curso)selectCurso(state.imp.curso)}catch(e){}">📊 Ver resultados del curso</button>
         <button class="btn btn-green" onclick="showSection('informes')">📄 Generar informe</button>
       </div>
@@ -1445,17 +1451,18 @@ const CURSOS_CONFIG = {
   '5ep': { label:'5.º EP',    tipo:'primaria', mats:['CMN','EAR','EFI','LCL','ING','MAT','FR2','ALCT','REL','REV','ATEDU'] },
   '6ep': { label:'6.º EP',    tipo:'primaria', mats:['CMN','EAR','EFI','LCL','ING','MAT','FR2','ALCT','VCE','REL','REV','ATEDU'] },
   // TEA
-  'tea': { label:'Aula TEA',  tipo:'tea',      mats:['ACCCI','ACL','ACPMF','REL'] },
+  'tea': { label:'Aula TEA',  tipo:'tea',      mats:['ACCCI','ACPMF','ACL'] },
 };
 
 const GRADES_PRIMARIA  = ['SB','NT','BI','SU','IN'];
 const GRADES_INFANTIL  = ['EXC','BUE','ADE','NAD'];
-const GRADES_TEA       = ['BUE','ADE'];
+const GRADES_TEA       = ['EXC','BUE','ADE','NAD'];
 const GRADES_ALL = new Set([...GRADES_PRIMARIA,...GRADES_INFANTIL,...GRADES_TEA,'BL','*']);
 
 // Materias del curso; si el acta trae Religión Evangélica (REV) y el curso no la tiene prevista, se añade
 function matsImport(cursoId, rows) {
   const mats = (CURSOS_CONFIG[cursoId]?.mats || []).slice();
+  if (cursoId === 'tea') return mats.concat(['REL','REV','ATEDU'].filter(m => rows.some(r => r.notas && r.notas[m])));
   if (!mats.includes('REV') && rows.some(r => r._structured && r.notas && r.notas['REV'])) {
     const i = mats.indexOf('REL');
     mats.splice(i < 0 ? mats.length : i + 1, 0, 'REV');
@@ -1857,7 +1864,7 @@ function updateInicioDashboard() {
 
       // Calcular suspensas por alumno
       const negGrades = c.tipo === 'primaria' ? ['IN'] : 
-                        c.tipo === 'infantil' ? ['NAD'] : [];
+                        ['NAD'];
       const posGrades = c.stats.posGrades || [];
 
       if (c.alumnos && negGrades.length > 0) {
@@ -2105,8 +2112,10 @@ function handleFileSelect(file) {
   document.getElementById('imp-filename').value = file.name;
 
   // Auto-detect course type from filename
+  document.getElementById('imp-fbo').value = '';
   const name = file.name.toLowerCase();
   autoDetectCourse(name);
+  verCampoFbo();
   // Las actillas de Séneca traen el grupo dentro («GRUPO: 6 EP»): se usa para elegir el curso
   if (/\.(docx|pdf)$/i.test(file.name)) detectarCursoEnActa(file);
 
@@ -2124,13 +2133,15 @@ async function detectarCursoEnActa(file) {
     t = t.replace(/\s+/g, ' ');
     let curso = null, tipo = null, m;
     if ((m = t.match(/GRUPO:\s*([1-6])\s*(?:º\s*)?(?:EP|PRIM)/i)) || (m = t.match(/\bx\s*([1-6])\s*º\s*CURSO/i))) { curso = m[1] + 'ep'; tipo = 'primaria'; }
-    else if (/Unidad:\s*TEA\b|Autistas/i.test(t)) { curso = 'tea'; tipo = 'tea'; }
+    else if (/Unidad:\s*TEA\b|Autistas|F\.?\s?B\.?\s?O\b/i.test(t)) { curso = 'tea'; tipo = 'tea'; }
     else if ((m = t.match(/\b([3-5])\s*(?:AÑOS|ANOS)\b/i) || t.match(/\b(Tres|Cuatro|Cinco)\s+A[ñn]os\b/i))) { curso = ({tres:3,cuatro:4,cinco:5}[m[1].toLowerCase()] || m[1]) + 'a'; tipo = 'infantil'; }
     if (!curso || state.imp.file !== file) return;
     document.getElementById('imp-tipo').value = tipo;
     updateMaterias();
     document.getElementById('imp-curso').value = curso;
-    toast('📄 Curso detectado en el acta: ' + (CURSOS_CONFIG[curso] ? CURSOS_CONFIG[curso].label : curso));
+    const f = curso === 'tea' && t.match(/F\.?\s?B\.?\s?O\.?\s*(?:de\s*)?(\d{1,2})/i);
+    if (f) document.getElementById('imp-fbo').value = f[1];
+    toast('📄 Curso detectado en el acta: ' + (CURSOS_CONFIG[curso] ? CURSOS_CONFIG[curso].label : curso) + (f ? ' · FBO ' + f[1] + ' años' : ''));
   } catch (e) { }
 }
 
@@ -2168,6 +2179,29 @@ function updateMaterias() {
       o.value = k; o.textContent = v.label;
       sel.appendChild(o);
     });
+  verCampoFbo();
+}
+
+// ── Aula TEA: una acta por FBO, todas se juntan en el aula ────
+function verCampoFbo() {
+  document.getElementById('imp-fbo-grupo').style.display = document.getElementById('imp-tipo').value === 'tea' ? '' : 'none';
+}
+function cmpNum(a, b) { return String(a).localeCompare(String(b), 'es', { numeric: true }); }
+function etqAl(n) { return typeof n === 'number' ? 'A' + n : n; }
+// FBO ya cargados en un registro del aula TEA: ['6','8',...]
+function fbosDe(c) {
+  return c ? [...new Set([...(c.alumnos || []), ...(c.noAsisten || [])].map(a => a.fbo).filter(Boolean))].sort(cmpNum) : [];
+}
+function txtFbos(c) { return fbosDe(c).map(f => 'FBO ' + f + ' años').join(', '); }
+// Lo último guardado del aula TEA, mirando antes la nube por si otro dispositivo ha subido algún FBO
+async function teaGuardado(anyo, trim) {
+  const local = getDataY(anyo, trim)['tea'] || null;
+  if (!state.useFirebase || !window._getDoc) return local;
+  const clave = (anyo + '_T' + trim + '_tea').replace(/\//g, '-');
+  const snap = await Promise.race([window._getDoc('evaluaciones', clave), new Promise((_, no) => setTimeout(() => no(new Error('sin respuesta')), 6000))]);
+  const nube = snap && snap.val ? snap.val() : null;
+  if (!nube || (local && (local.updatedAt || '') >= (nube.updatedAt || ''))) return local;
+  return nube.borrado ? null : nube;
 }
 
 function goImportStep(n) {
@@ -2200,6 +2234,8 @@ async function parseFile() {
   const cursoId = document.getElementById('imp-curso').value;
   state.imp.tipo = tipo;
   state.imp.curso = cursoId;
+  const fbo = cursoId === 'tea' ? String(parseInt(document.getElementById('imp-fbo').value, 10) || '') : '';
+  if (cursoId === 'tea' && !fbo) return toast('⚠️ Escribe de qué FBO es el acta (la edad)', true);
 
   toast('⏳ Leyendo archivo...');
 
@@ -2223,11 +2259,14 @@ async function parseFile() {
       return;
     }
 
-    state.imp.parsed = { tipo, cursoId, rows };
+    state.imp.parsed = { tipo, cursoId, rows, fbo };
     renderImportPreview(rows, tipo, cursoId);
     goImportStep(3);
     document.getElementById('imp-curso-label').textContent =
-      CURSOS_CONFIG[cursoId]?.label || cursoId;
+      (CURSOS_CONFIG[cursoId]?.label || cursoId) + (fbo ? ' · FBO ' + fbo + ' años' : '');
+    const inf = document.getElementById('imp-tea-info'), ya = fbosDe(getData()['tea']);
+    inf.style.display = fbo && ya.length ? 'block' : 'none';
+    inf.textContent = ya.includes(fbo) ? '🔁 El FBO ' + fbo + ' años ya estaba subido: al guardar se sustituye por esta acta.' : '🧩 Ya están subidos: ' + ya.map(f => 'FBO ' + f + ' años').join(', ') + '. Esta acta se suma.';
 
   } catch(err) {
     console.error(err);
@@ -2271,7 +2310,7 @@ function parseDocxHtmlTable(html, tipo) {
   if (!tables.length) return null;
 
   const gradePattern = /^(SB|NT|BI|SU|IN|EXC|BUE|ADE|NAD|BL)$/i;
-  const knownMats = ['ING','REL','REV','ATEDU','CA','DEE','CRR','CMN','LCL','MAT','EFI','EAR','FR2','ALCT','VCE'];
+  const knownMats = ['ING','REL','REV','ATEDU','CA','DEE','CRR','CMN','LCL','MAT','EFI','EAR','FR2','ALCT','VCE','ACCCI','ACPMF','ACL'];
 
   function cellText(td) {
     return td.textContent.replace(/\s+/g,' ').trim().toUpperCase();
@@ -2308,7 +2347,7 @@ function parseDocxHtmlTable(html, tipo) {
 
   for (const tbl of tables) {
     const grid = buildGrid(tbl);
-    if (grid.length < 3) continue;
+    if (grid.length < 2) continue;
 
     // Buscar fila de cabecera
     let headerRow = -1;
@@ -2369,7 +2408,7 @@ async function parseOdt(file, tipo) {
 
 function parseOdtXmlTable(xml, tipo) {
   const gradePattern = /^(SB|NT|BI|SU|IN|EXC|BUE|ADE|NAD|BL)$/i;
-  const knownMats = ['ING','REL','REV','ATEDU','CA','DEE','CRR','CMN','LCL','MAT','EFI','EAR','FR2','ALCT','VCE'];
+  const knownMats = ['ING','REL','REV','ATEDU','CA','DEE','CRR','CMN','LCL','MAT','EFI','EAR','FR2','ALCT','VCE','ACCCI','ACPMF','ACL'];
 
   const parser = new DOMParser();
   const doc = parser.parseFromString(xml, 'text/xml');
@@ -2412,7 +2451,7 @@ function parseOdtXmlTable(xml, tipo) {
       });
     });
 
-    if (grid.length < 3) continue;
+    if (grid.length < 2) continue;
 
     let headerRow = -1, headerColMap = {};
     for (let ri = 0; ri < Math.min(4, grid.length); ri++) {
@@ -2693,8 +2732,8 @@ function leerNoAsisten() {
   // Recordatorio de lo marcado antes en este mismo curso escolar
   if (!nums.length && state.imp.parsed) {
     for (let t = Number(state.trimestre); t >= 1 && !info; t--) {
-      const prev = numNoAsisten(getDataY(state.anyo, t)[state.imp.parsed.cursoId]);
-      if (prev) info = '💡 En el ' + (t === 2 ? '2.º' : t + '.er') + ' trimestre marcaste: nº ' + getDataY(state.anyo, t)[state.imp.parsed.cursoId].noAsisten.map(a => a.num).join(', ');
+      const prev = ((getDataY(state.anyo, t)[state.imp.parsed.cursoId] || {}).noAsisten || []).filter(a => !state.imp.parsed.fbo || a.fbo === state.imp.parsed.fbo);
+      if (prev.length) info = '💡 En el ' + (t === 2 ? '2.º' : t + '.er') + ' trimestre marcaste: nº ' + prev.map(a => a.ord || a.num).join(', ');
     }
   }
   document.getElementById('no-asisten-info').textContent = info;
@@ -2763,13 +2802,20 @@ function updateParsedGrade(ri, matOrIdx, val) {
 // ═══════════════════════════════════════════════════════════════
 // SAVE IMPORT
 // ═══════════════════════════════════════════════════════════════
-function saveImport() {
-  const { tipo, cursoId, rows } = state.imp.parsed;
-  const mats = matsImport(cursoId, rows);
+let _guardando = false;
+async function saveImport() {
+  if (_guardando) return;
+  _guardando = true;
+  try { await _saveImport(); } finally { _guardando = false; }
+}
+async function _saveImport() {
+  const { tipo, cursoId, rows, fbo } = state.imp.parsed;
+  const anyoG = state.anyo, trimG = state.trimestre;
+  let mats = matsImport(cursoId, rows);
 
   if ((state.imp.noAsistenMal || []).length) return toast('⚠️ Revisa los números de alumnos no matriculados: ' + state.imp.noAsistenMal.join(', ') + ' no está en la tabla', true);
   const fuera = new Set(state.imp.noAsisten || []);
-  if (fuera.size && fuera.size >= rows.length) return toast('⚠️ Has marcado a todo el grupo como no matriculado', true);
+  if (cursoId !== 'tea' && fuera.size && fuera.size >= rows.length) return toast('⚠️ Has marcado a todo el grupo como no matriculado', true);
 
   // Build structured students array
   const todos = rows.map((row, i) => {
@@ -2777,31 +2823,50 @@ function saveImport() {
     mats.forEach((mat, mi) => { notas[mat] = getNotaFromRow(row, mat, mi); });
     return { id: 'a' + (i+1), num: i+1, notas };
   });
-  const alumnos = todos.filter(a => !fuera.has(a.num));
-  const noAsisten = todos.filter(a => fuera.has(a.num));
+  let alumnos = todos.filter(a => !fuera.has(a.num));
+  let noAsisten = todos.filter(a => fuera.has(a.num));
+
+  // Aula TEA: esta acta sustituye a la de su FBO y se conservan las de los demás
+  if (cursoId === 'tea') {
+    todos.forEach((a, i) => { a.fbo = fbo; a.ord = i + 1; a.id = 'fbo' + fbo + '_' + (i+1); a.num = 'FBO' + fbo + '-' + (i+1); });
+    let base;
+    try { base = await teaGuardado(anyoG, trimG); }
+    catch (e) { console.warn('TEA nube:', e); return toast('⚠️ No se han podido comprobar los FBO guardados en la nube. Revisa la conexión y vuelve a pulsar Guardar.', true); }
+    const antiguos = base ? [...(base.alumnos || []), ...(base.noAsisten || [])].filter(a => !a.fbo) : [];
+    if (antiguos.length && !confirm('El Aula TEA ya tiene notas de este trimestre guardadas sin indicar el FBO (' + antiguos.length + ' alumno/s).\n\nSe quitarán para no contarlas dos veces y tendrás que subir una acta por cada FBO. ¿Continuar?')) return;
+    const otros = l => (l || []).filter(a => a.fbo && a.fbo !== fbo);
+    const orden = (a, b) => cmpNum(a.num, b.num);
+    alumnos = otros(base && base.alumnos).concat(alumnos).sort(orden);
+    noAsisten = otros(base && base.noAsisten).concat(noAsisten).sort(orden);
+    if (!alumnos.length) return toast('⚠️ Has marcado a todo el grupo como no matriculado', true);
+    mats = matsImport('tea', alumnos);
+  }
 
   // Compute stats
   const stats = computeStats(alumnos, mats, tipo);
   const updatedAt = new Date().toISOString();
 
-  const data = getData();
-  data[cursoId] = { tipo, mats, alumnos, noAsisten, stats, updatedAt };
+  if (!state.datos[anyoG]) state.datos[anyoG] = {};
+  if (!state.datos[anyoG][trimG]) state.datos[anyoG][trimG] = {};
+  state.datos[anyoG][trimG][cursoId] = { tipo, mats, alumnos, noAsisten, stats, updatedAt };
 
   saveState();
 
   // Firebase save — clave sin '/' para que Realtime Database no falle
   if (state.useFirebase && window._saveDoc) {
-    const fbKey = (state.anyo + '_T' + state.trimestre + '_' + cursoId)
+    const fbKey = (anyoG + '_T' + trimG + '_' + cursoId)
       .replace(/\//g, '-').replace(/\./g, '_');
     window._saveDoc('evaluaciones', fbKey,
-      { tipo, mats, alumnos, noAsisten, stats, anyo: state.anyo, trimestre: state.trimestre, cursoId, updatedAt }
+      { tipo, mats, alumnos, noAsisten, stats, anyo: anyoG, trimestre: trimG, cursoId, updatedAt }
     ).then(() => toast('☁️ Guardado en Firebase'))
      .catch(e => { console.warn('Firebase save error:', e); toast('⚠️ Error al guardar en Firebase', true); });
   }
 
   document.getElementById('save-summary').textContent =
     `${alumnos.length} alumnos · ${mats.length} materias · ${stats.total} calificaciones guardadas` +
-    (noAsisten.length ? ` · ${noAsisten.length} no computado/s (nº ${noAsisten.map(a => a.num).join(', ')})` : '');
+    (noAsisten.length ? ` · ${noAsisten.length} no computado/s (nº ${noAsisten.map(a => a.num).join(', ')})` : '') +
+    (cursoId === 'tea' ? ` · Actas del Aula TEA: ${txtFbos({ alumnos, noAsisten })}` : '');
+  document.getElementById('btn-importar-otro').textContent = cursoId === 'tea' ? '📤 Subir otra acta' : '📤 Importar otro curso';
 
   updateInicioDashboard();
   populateCursosChips();
@@ -2900,10 +2965,9 @@ function computeStats(alumnos, mats, tipo) {
   let total = 0, pos = 0, neg = 0;
   const posGrades = tipo==='primaria' ? new Set(['SB','NT','BI','SU']) :
                     tipo==='infantil' ? new Set(['EXC','BUE','ADE']) :
-                    new Set(['BUE','ADE']);
+                    new Set(['EXC','BUE','ADE']);
   const negGrades = tipo==='primaria' ? new Set(['IN']) :
-                    tipo==='infantil' ? new Set(['NAD']) :
-                    new Set([]);
+                    new Set(['NAD']);
 
   const matStats = {};
   mats.forEach(m => { matStats[m] = {}; });
@@ -3136,6 +3200,7 @@ function selectCurso(cursoId) {
       </div>
     </div>
 
+    ${cursoId === 'tea' && fbosDe(c).length ? `<p style="font-size:13px;color:var(--gris);margin:-6px 0 12px">🧩 Actas incluidas: <strong>${txtFbos(c)}</strong></p>` : ''}
     ${htmlNotaNA(notaNA(c))}
     ${alertHtml}
     ${kpiHtml}
@@ -3656,7 +3721,7 @@ function generateActaForCurso(cursoId) {
     doc.setFontSize(11); doc.setFont('helvetica','bold');
     doc.text('CEIP CAPITULACIONES DE SANTA FE — ACTA DE EVALUACIÓN', w/2, 8, {align:'center'});
     doc.setFontSize(9); doc.setFont('helvetica','normal');
-    doc.text(`${cfg.label}${astNA(c)}  ·  ${TRIM_NAMES[TRIM]}  ·  Curso ${state.anyo}`, w/2, 15, {align:'center'});
+    doc.text(`${cfg.label}${fbosDe(c).length ? ' (FBO ' + fbosDe(c).join(', ') + ')' : ''}${astNA(c)}  ·  ${TRIM_NAMES[TRIM]}  ·  Curso ${state.anyo}`, w/2, 15, {align:'center'});
     doc.setTextColor(255,255,255); doc.setFontSize(7);
     doc.text(`Página ${pageNum}`, w-8, 21.5, {align:'right'});
     doc.setTextColor(0,0,0);
@@ -3670,7 +3735,7 @@ function generateActaForCurso(cursoId) {
   const head1 = [['Nº', ...c.mats]];
   const body1 = c.alumnos.map((a,i) => ({ n: numAl(a,i), a }))
     .concat((c.noAsisten || []).map(a => ({ n: a.num, a, fuera: true })))
-    .sort((x,y) => x.n - y.n)
+    .sort((x,y) => cmpNum(x.n, y.n))
     .map(x => [x.n + (x.fuera ? ' *' : ''), ...c.mats.map(m => x.a.notas[m] || '—')]);
 
   doc.autoTable({
@@ -3678,7 +3743,7 @@ function generateActaForCurso(cursoId) {
     startY: 26,
     styles: { fontSize:8.5, halign:'center', cellPadding:2.2, lineColor:[210,215,230], lineWidth:0.2 },
     headStyles: { fillColor:[26,35,126], textColor:255, fontStyle:'bold', fontSize:8 },
-    columnStyles: { 0:{ halign:'center', cellWidth:10, fontStyle:'bold' } },
+    columnStyles: { 0:{ halign:'center', cellWidth: c.tipo==='tea' ? 20 : 10, fontStyle:'bold' } },
     alternateRowStyles: { fillColor:[245,247,252] },
     didParseCell: function(d) {
       if (d.section==='body' && d.column.index>0) {
@@ -3725,8 +3790,8 @@ function generateActaForCurso(cursoId) {
   doc.text('ANÁLISIS ESTADÍSTICO POR MATERIA', 14, 28);
   doc.setTextColor(0,0,0);
 
-  const pos = c.tipo==='primaria' ? ['SB','NT','BI','SU'] : c.tipo==='infantil' ? ['EXC','BUE','ADE'] : ['BUE','ADE'];
-  const neg2 = c.tipo==='primaria' ? ['IN'] : c.tipo==='infantil' ? ['NAD'] : [];
+  const pos = c.tipo==='primaria' ? ['SB','NT','BI','SU'] : ['EXC','BUE','ADE'];
+  const neg2 = c.tipo==='primaria' ? ['IN'] : ['NAD'];
 
   const headMat = [['Materia', ...grades, 'Total', '% Pos', '% Neg', 'Nota top', 'Valoración']];
   const bodyMat = c.mats.map(mat => {
@@ -5261,7 +5326,7 @@ function renderCompAlumno(id, t1, t2, t3, grades, mats, cfg) {
   // Se empareja por número de lista; quien ya no asiste en el último trimestre no se compara
   const porNum = data.map(t => new Map(t.alumnos.map((a,i) => [numAl(a,i), a])));
   const yaNo = new Set((data[data.length-1].noAsisten || []).map(a => a.num));
-  const listaNums = [...new Set(porNum.flatMap(m => [...m.keys()]))].filter(n => !yaNo.has(n)).sort((a,b) => a-b);
+  const listaNums = [...new Set(porNum.flatMap(m => [...m.keys()]))].filter(n => !yaNo.has(n)).sort(cmpNum);
 
   const alumnos = [];
   for (const n of listaNums) {
@@ -5413,7 +5478,7 @@ function renderCompAlumno(id, t1, t2, t3, grades, mats, cfg) {
       const sortPcts=sorted.map(a=>a.byTrim.filter(Boolean).pop()?.pct||0);
       _charts[cDist]=new Chart(el2,{
         type:'bar',
-        data:{labels:sorted.map(a=>`A${a.idx}`),datasets:[{
+        data:{labels:sorted.map(a=>etqAl(a.idx)),datasets:[{
           label:'% Positivos',data:sortPcts,
           backgroundColor:sortPcts.map(p=>p>=80?'rgba(46,125,50,.8)':p>=60?'rgba(245,127,23,.8)':p>=40?'rgba(230,81,0,.8)':'rgba(198,40,40,.8)'),
           borderRadius:4,borderWidth:1,borderColor:'#fff'
@@ -5435,7 +5500,7 @@ function renderCompAlumno(id, t1, t2, t3, grades, mats, cfg) {
       const trimBg=trimLabels.map(l=>TC[l]?.mid||'#666');
       _charts[cEvolH]=new Chart(el3,{
         type:'bar',
-        data:{labels:alumnos.map(a=>`A${a.idx}`),datasets:trimLabels.map((lbl,ti)=>({
+        data:{labels:alumnos.map(a=>etqAl(a.idx)),datasets:trimLabels.map((lbl,ti)=>({
           label:lbl,data:alumnos.map(a=>a.byTrim[ti]?.pct??null),
           backgroundColor:TC[lbl]?.mid||'#666',borderColor:TC[lbl]?.bg||'#666',borderWidth:1,borderRadius:3
         }))},
@@ -5621,8 +5686,8 @@ Valoración global: ${semaforo(pctPos)}
         const cfg=CURSOS_CONFIG[id]||{label:id};
         const s=c.stats;
         const grades=gradeList(c.tipo);
-        const neg=c.tipo==='primaria'?['IN']:c.tipo==='infantil'?['NAD']:[];
-        const pos=c.tipo==='primaria'?['SB','NT','BI','SU']:c.tipo==='infantil'?['EXC','BUE','ADE']:['BUE','ADE'];
+        const neg=c.tipo==='primaria'?['IN']:['NAD'];
+        const pos=c.tipo==='primaria'?['SB','NT','BI','SU']:['EXC','BUE','ADE'];
         prompt += `\n## ${cfg.label} (${c.alumnos?.length||0} alumnos)\n`;
         prompt += `Distribución: ${grades.map(g=>`${g}=${s.counts[g]||0}`).join(' | ')}\n`;
         prompt += `% Positivos: ${pct(s.pos,s.total)}%  |  % Negativos: ${pct(s.neg,s.total)}%\n`;
@@ -5891,8 +5956,8 @@ Extensión mínima: 800 palabras. Muestra sensibilidad y rigor profesional.`;
     const cfg = CURSOS_CONFIG[cursoSel]||{label:cursoSel};
     const s = c.stats;
     const grades = gradeList(c.tipo);
-    const neg = c.tipo==='primaria'?['IN']:c.tipo==='infantil'?['NAD']:[];
-    const pos = c.tipo==='primaria'?['SB','NT','BI','SU']:c.tipo==='infantil'?['EXC','BUE','ADE']:['BUE','ADE'];
+    const neg = c.tipo==='primaria'?['IN']:['NAD'];
+    const pos = c.tipo==='primaria'?['SB','NT','BI','SU']:['EXC','BUE','ADE'];
 
     prompt += `DATOS COMPLETOS — ${cfg.label} — ${trimName}\n`;
     prompt += `Tipo: ${c.tipo} | Alumnos: ${c.alumnos.length} | Materias: ${c.mats.join(', ')}\n\n`;
@@ -6203,13 +6268,13 @@ function entrar(ficha) {
 // Aviso de novedades: sale una sola vez por dispositivo
 function avisoNovedad() {
   if (window._demo) return;
-  const ID = 'gestorevalu-nov-2026-12-17';
+  const ID = 'gestorevalu-nov-2026-12-17b';
   try { if (localStorage.getItem('gestorevalu-novedades') === ID) return; localStorage.setItem('gestorevalu-novedades', ID); } catch (e) { return; }
   const d = document.createElement('div');
   d.style.cssText = 'position:fixed;inset:0;background:rgba(0,0,0,.35);z-index:99999;display:flex;align-items:center;justify-content:center;padding:16px';
   d.innerHTML = '<div style="background:#fff;border-radius:14px;max-width:380px;padding:20px;box-shadow:0 10px 30px rgba(0,0,0,.2);font-family:inherit">' +
     '<div style="font-weight:800;font-size:1.05rem;margin-bottom:8px">✨ Novedad</div>' +
-    '<div style="line-height:1.5;font-size:.92rem">🚫 Al subir una actilla, pulsa <b>Alumnos no matriculados</b> y escribe el número de quien ya no está en el colegio: sus notas no contarán.</div>' +
+    '<div style="line-height:1.5;font-size:.92rem">🧩 Ya puedes subir las actas del <b>Aula TEA</b>: una por cada FBO, y la app junta los resultados.</div>' +
     '<button style="margin-top:14px;background:#1565C0;color:#fff;border:0;border-radius:8px;padding:9px 16px;font-weight:700;cursor:pointer">Entendido</button></div>';
   d.querySelector('button').onclick = () => d.remove();
   document.body.appendChild(d);
