@@ -1,7 +1,7 @@
 // ╔══════════════════════════════════════════════╗
 // ║  Service Worker – Capitulaciones PWA         ║
 // ╚══════════════════════════════════════════════╝
-const CACHE_NAME = 'capitulaciones-v3-b2612162136';
+const CACHE_NAME = 'capitulaciones-v3-b2612172011';
 const ASSETS_TO_CACHE = [
   './',
   './index.html'
