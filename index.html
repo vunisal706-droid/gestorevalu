@@ -6319,13 +6319,13 @@ function entrar(ficha) {
 // Aviso de novedades: sale una sola vez por dispositivo
 function avisoNovedad() {
   if (window._demo) return;
-  const ID = 'gestorevalu-nov-2026-12-17c';
+  const ID = 'gestorevalu-nov-2026-12-17d';
   try { if (localStorage.getItem('gestorevalu-novedades') === ID) return; localStorage.setItem('gestorevalu-novedades', ID); } catch (e) { return; }
   const d = document.createElement('div');
   d.style.cssText = 'position:fixed;inset:0;background:rgba(0,0,0,.35);z-index:99999;display:flex;align-items:center;justify-content:center;padding:16px';
   d.innerHTML = '<div style="background:#fff;border-radius:14px;max-width:380px;padding:20px;box-shadow:0 10px 30px rgba(0,0,0,.2);font-family:inherit">' +
     '<div style="font-weight:800;font-size:1.05rem;margin-bottom:8px">✨ Novedad</div>' +
-    '<div style="line-height:1.5;font-size:.92rem">🧩 Ya puedes subir las actas del <b>Aula TEA</b>: una por cada FBO, y la app junta los resultados. Ahora lee más formatos de acta.</div>' +
+    '<div style="line-height:1.5;font-size:.92rem">🌐 Al pulsar <b>Publicar en la web</b>, la vista previa explica ahora qué significa cada porcentaje.</div>' +
     '<button style="margin-top:14px;background:#1565C0;color:#fff;border:0;border-radius:8px;padding:9px 16px;font-weight:700;cursor:pointer">Entendido</button></div>';
   d.querySelector('button').onclick = () => d.remove();
   document.body.appendChild(d);
